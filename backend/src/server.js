@@ -63,20 +63,23 @@ function requireAdmin(req, res, next) { requireAuth(req, res, () => req.identity
 function validAddress(value) { try { return getAddress(value); } catch { return null; } }
 
 app.get("/health", async (_, res) => {
-  let database = "connected";
-  let rpc = "connected";
+  let database = "unavailable";
+  let rpc = "unavailable";
   try {
     await pool.query("SELECT 1");
+    database = "connected";
     if (!provider) {
       rpc = "not_configured";
       return res.status(503).json({ ok: false, database, rpc, chainId: 1 });
     }
+    rpc = "checking";
     const chainId = BigInt(await provider.send("eth_chainId", []));
     if (chainId !== 1n) {
       rpc = "wrong_chain";
       return res.status(503).json({ ok: false, database, rpc, observedChainId: chainId.toString(), expectedChainId: "1" });
     }
     await provider.getBlockNumber();
+    rpc = "connected";
     res.json({ ok: true, database, rpc, service: "vexachain-api", chainId: 1 });
   } catch {
     res.status(503).json({ ok: false, database, rpc: "unavailable" });
