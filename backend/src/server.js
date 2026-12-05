@@ -1,8 +1,149 @@
-import express from "express";import cors from "cors";import helmet from "helmet";
-const app=express(),port=process.env.PORT||10000;
-const origins=(process.env.ALLOWED_ORIGINS||"").split(",").map(x=>x.trim()).filter(Boolean);
-app.use(helmet());app.use(cors({origin(origin,done){if(!origin||origins.includes(origin))return done(null,true);return done(new Error("Origin not allowed"));}}));app.use(express.json({limit:"24kb"}));
-app.get("/health",(_,r)=>r.json({ok:true,service:"vexachain-api",mode:"non-custodial-mainnet",time:new Date().toISOString()}));
-app.get("/api/public/config",(_,r)=>r.json({chainId:1,network:"Ethereum Mainnet",token:{symbol:"USDT",decimals:6,address:"0xdAC17F958D2ee523a2206206994597C13D831ec7"},custody:false,platformTransferFee:"0"}));
-app.get("/api/admin/overview",(q,r)=>{if(!process.env.ADMIN_API_TOKEN||q.get("authorization")!==`Bearer ${process.env.ADMIN_API_TOKEN}`)return r.status(401).json({error:"Unauthorized"});r.json({status:"operational",custody:false,networks:["Ethereum Mainnet"],transferMode:"wallet-signed",platformTransferFee:"0",updatedAt:new Date().toISOString(),notice:"No user balances or transaction analytics are stored by this starter API."})});
-app.listen(port,()=>console.log("VexaChain API listening on "+port));
+import express from "express";
+import cors from "cors";
+import helmet from "helmet";
+import rateLimit from "express-rate-limit";
+import pg from "pg";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import { randomBytes } from "node:crypto";
+import { JsonRpcProvider, Interface, getAddress, verifyMessage, formatUnits, isHexString } from "ethers";
+
+const { Pool } = pg;
+const app = express();
+const port = process.env.PORT || 10000;
+const TOKEN = "0xdAC17F958D2ee523a2206206994597C13D831ec7";
+const ABI = ["event Transfer(address indexed from,address indexed to,uint256 value)"];
+const iface = new Interface(ABI);
+const TRANSFER_TOPIC = iface.getEvent("Transfer").topicHash;
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_URL && process.env.DATABASE_URL.includes("localhost") ? false : { rejectUnauthorized: false } });
+const provider = process.env.ETHEREUM_RPC_URL ? new JsonRpcProvider(process.env.ETHEREUM_RPC_URL, 1) : null;
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || "").split(",").map(x => x.trim()).filter(Boolean);
+app.set("trust proxy", 1);
+app.use(helmet());
+app.use(cors({ origin(origin, done) { if (!origin || allowedOrigins.includes(origin)) return done(null, true); return done(new Error("Origin not allowed")); } }));
+app.use(express.json({ limit: "24kb" }));
+const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 25, standardHeaders: "draft-7", legacyHeaders: false });
+const writeLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 40, standardHeaders: "draft-7", legacyHeaders: false });
+
+async function initialize() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id BIGSERIAL PRIMARY KEY,
+      wallet_address VARCHAR(42) UNIQUE NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS wallet_nonces (
+      wallet_address VARCHAR(42) PRIMARY KEY,
+      nonce VARCHAR(128) NOT NULL,
+      expires_at TIMESTAMPTZ NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS transactions (
+      id BIGSERIAL PRIMARY KEY,
+      tx_hash VARCHAR(66) UNIQUE NOT NULL,
+      user_id BIGINT NOT NULL REFERENCES users(id),
+      from_address VARCHAR(42) NOT NULL,
+      to_address VARCHAR(42) NOT NULL,
+      token_address VARCHAR(42) NOT NULL,
+      amount NUMERIC(78,0) NOT NULL,
+      block_number BIGINT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS transactions_user_created_idx ON transactions(user_id, created_at DESC);
+  `);
+}
+function issueToken(payload, expiresIn = "12h") { return jwt.sign(payload, process.env.JWT_SECRET, { expiresIn, issuer: "vexachain-api" }); }
+function requireAuth(req, res, next) {
+  try { const value = req.headers.authorization || ""; if (!value.startsWith("Bearer ")) return res.status(401).json({ error: "Authentication required." }); req.identity = jwt.verify(value.slice(7), process.env.JWT_SECRET, { issuer: "vexachain-api" }); next(); }
+  catch { return res.status(401).json({ error: "Session expired or invalid." }); }
+}
+function requireAdmin(req, res, next) { requireAuth(req, res, () => req.identity.role === "admin" ? next() : res.status(403).json({ error: "Administrator access required." })); }
+function validAddress(value) { try { return getAddress(value); } catch { return null; } }
+
+app.get("/health", async (_, res) => {
+  try { await pool.query("SELECT 1"); res.json({ ok: true, database: "connected", service: "vexachain-api", chainId: 1 }); }
+  catch { res.status(503).json({ ok: false, database: "unavailable" }); }
+});
+app.get("/api/public/config", (_, res) => res.json({ chainId: 1, network: "Ethereum Mainnet", token: { symbol: "USDT", decimals: 6, address: TOKEN }, custody: false, platformTransferFee: "0" }));
+
+app.post("/api/auth/nonce", authLimiter, async (req, res, next) => {
+  try {
+    const address = validAddress(req.body?.address); if (!address) return res.status(400).json({ error: "Valid Ethereum wallet address required." });
+    const nonce = randomBytes(24).toString("hex");
+    await pool.query("INSERT INTO wallet_nonces(wallet_address,nonce,expires_at) VALUES($1,$2,NOW()+INTERVAL '10 minutes') ON CONFLICT(wallet_address) DO UPDATE SET nonce=EXCLUDED.nonce,expires_at=EXCLUDED.expires_at", [address, nonce]);
+    res.json({ nonce, message: `VexaChain wallet sign-in\nWallet: ${address}\nChain: Ethereum Mainnet (1)\nNonce: ${nonce}\nPurpose: Authenticate this wallet with VexaChain. No transaction or token approval is being requested.` });
+  } catch (e) { next(e); }
+});
+app.post("/api/auth/verify", authLimiter, async (req, res, next) => {
+  try {
+    const address = validAddress(req.body?.address), signature = req.body?.signature, message = req.body?.message;
+    if (!address || typeof signature !== "string" || typeof message !== "string" || !isHexString(signature)) return res.status(400).json({ error: "Address, message and wallet signature are required." });
+    const row = await pool.query("SELECT nonce FROM wallet_nonces WHERE wallet_address=$1 AND expires_at>NOW()", [address]);
+    if (!row.rowCount) return res.status(401).json({ error: "Sign-in challenge expired. Request a new one." });
+    const expected = `VexaChain wallet sign-in\nWallet: ${address}\nChain: Ethereum Mainnet (1)\nNonce: ${row.rows[0].nonce}\nPurpose: Authenticate this wallet with VexaChain. No transaction or token approval is being requested.`;
+    if (message !== expected || getAddress(verifyMessage(message, signature)) !== address) return res.status(401).json({ error: "Wallet signature could not be verified." });
+    const result = await pool.query("INSERT INTO users(wallet_address) VALUES($1) ON CONFLICT(wallet_address) DO UPDATE SET last_seen_at=NOW() RETURNING id,wallet_address,created_at", [address]);
+    await pool.query("DELETE FROM wallet_nonces WHERE wallet_address=$1", [address]);
+    res.json({ token: issueToken({ sub: String(result.rows[0].id), wallet: address, role: "user" }), user: result.rows[0] });
+  } catch (e) { next(e); }
+});
+app.get("/api/me", requireAuth, async (req, res, next) => {
+  try { if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." }); const q = await pool.query("SELECT id,wallet_address,created_at,last_seen_at FROM users WHERE id=$1", [req.identity.sub]); if (!q.rowCount) return res.status(404).json({ error: "User not found." }); res.json({ user: q.rows[0] }); }
+  catch (e) { next(e); }
+});
+app.get("/api/transactions", requireAuth, async (req, res, next) => {
+  try { if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." }); const q = await pool.query("SELECT tx_hash,from_address,to_address,token_address,amount::text,block_number,created_at FROM transactions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100", [req.identity.sub]); res.json({ transactions: q.rows.map(x => ({ ...x, amount: formatUnits(x.amount, 6), explorerUrl: `https://etherscan.io/tx/${x.tx_hash}` })) }); }
+  catch (e) { next(e); }
+});
+app.post("/api/transactions/confirm", requireAuth, writeLimiter, async (req, res, next) => {
+  try {
+    if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." });
+    if (!provider) return res.status(503).json({ error: "Transaction verification is not configured. Set ETHEREUM_RPC_URL on the backend." });
+    const hash = req.body?.txHash;
+    if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) return res.status(400).json({ error: "Valid transaction hash required." });
+    const receipt = await provider.getTransactionReceipt(hash);
+    if (!receipt || receipt.status !== 1) return res.status(422).json({ error: "Transaction is not confirmed successfully on Ethereum Mainnet." });
+    const transaction = await provider.getTransaction(hash);
+    if (!transaction) return res.status(422).json({ error: "Transaction not found." });
+    const sender = validAddress(transaction.from);
+    if (sender !== getAddress(req.identity.wallet)) return res.status(403).json({ error: "Transaction sender does not match the authenticated wallet." });
+    const log = receipt.logs.find(item => item.address.toLowerCase() === TOKEN.toLowerCase() && item.topics[0] === TRANSFER_TOPIC);
+    if (!log) return res.status(422).json({ error: "No official Tether USDT Transfer event found in this transaction." });
+    const parsed = iface.parseLog({ topics: log.topics, data: log.data });
+    const from = getAddress(parsed.args.from), to = getAddress(parsed.args.to), amount = parsed.args.value.toString();
+    if (from !== sender || amount === "0") return res.status(422).json({ error: "Verified token event does not match the wallet sender or a positive transfer." });
+    const user = await pool.query("SELECT id FROM users WHERE wallet_address=$1", [sender]);
+    if (!user.rowCount) return res.status(404).json({ error: "Wallet profile not found." });
+    const saved = await pool.query("INSERT INTO transactions(tx_hash,user_id,from_address,to_address,token_address,amount,block_number) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(tx_hash) DO NOTHING RETURNING tx_hash", [hash, user.rows[0].id, sender, to, TOKEN, amount, receipt.blockNumber]);
+    res.status(saved.rowCount ? 201 : 200).json({ verified: true, alreadyRecorded: !saved.rowCount, transaction: { hash, from, to, amount: formatUnits(amount, 6), blockNumber: receipt.blockNumber, explorerUrl: `https://etherscan.io/tx/${hash}` } });
+  } catch (e) { next(e); }
+});
+
+app.post("/api/admin/login", authLimiter, async (req, res) => {
+  const username = process.env.ADMIN_USERNAME, hash = process.env.ADMIN_PASSWORD_HASH;
+  if (!username || !hash || !process.env.JWT_SECRET) return res.status(503).json({ error: "Administrator credentials are not configured." });
+  const password = req.body?.password;
+  if (req.body?.username !== username || typeof password !== "string" || !await bcrypt.compare(password, hash)) return res.status(401).json({ error: "Invalid administrator credentials." });
+  res.json({ token: issueToken({ sub: "admin", role: "admin" }), expiresIn: "12h" });
+});
+app.get("/api/admin/overview", requireAdmin, async (_, res, next) => {
+  try {
+    const [users, txs, volume] = await Promise.all([pool.query("SELECT COUNT(*)::int AS count FROM users"), pool.query("SELECT COUNT(*)::int AS count FROM transactions"), pool.query("SELECT COALESCE(SUM(amount),0)::text AS raw FROM transactions")]);
+    res.json({ status: "operational", custody: false, networks: ["Ethereum Mainnet"], transferMode: "wallet-signed", platformTransferFee: "0", users: users.rows[0].count, verifiedTransactions: txs.rows[0].count, recordedVolumeUSDT: formatUnits(volume.rows[0].raw, 6), updatedAt: new Date().toISOString() });
+  } catch (e) { next(e); }
+});
+app.get("/api/admin/users", requireAdmin, async (req, res, next) => {
+  try { const q = await pool.query("SELECT u.id,u.wallet_address,u.created_at,u.last_seen_at,COUNT(t.id)::int AS transaction_count FROM users u LEFT JOIN transactions t ON t.user_id=u.id GROUP BY u.id ORDER BY u.created_at DESC LIMIT 200"); res.json({ users: q.rows }); }
+  catch (e) { next(e); }
+});
+app.get("/api/admin/transactions", requireAdmin, async (req, res, next) => {
+  try { const q = await pool.query("SELECT t.tx_hash,t.from_address,t.to_address,t.amount::text,t.block_number,t.created_at,u.wallet_address FROM transactions t JOIN users u ON u.id=t.user_id ORDER BY t.created_at DESC LIMIT 200"); res.json({ transactions: q.rows.map(x => ({ ...x, amount: formatUnits(x.amount, 6), explorerUrl: `https://etherscan.io/tx/${x.tx_hash}` })) }); }
+  catch (e) { next(e); }
+});
+app.use((err, _, res, __) => { console.error(err); res.status(500).json({ error: "Internal server error." }); });
+async function start() {
+  if (!process.env.DATABASE_URL || !process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) throw new Error("DATABASE_URL and a JWT_SECRET of at least 32 characters are required.");
+  await initialize();
+  app.listen(port, () => console.log("VexaChain API listening on " + port));
+}
+start().catch(e => { console.error(e); process.exit(1); });
