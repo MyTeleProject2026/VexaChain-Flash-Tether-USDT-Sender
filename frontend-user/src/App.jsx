@@ -1,7 +1,116 @@
-import{useEffect,useState,useCallback}from"react";import{BrowserProvider,Contract,formatUnits}from"ethers";import Dashboard from"./pages/Dashboard.jsx";import Send from"./pages/Send.jsx";import Activity from"./pages/Activity.jsx";import Settings from"./pages/Settings.jsx";import Toast from"./components/Toast.jsx";import AppLayout from"./components/AppLayout.jsx";const ADDR="0xdAC17F958D2ee523a2206206994597C13D831ec7",ABI=["function balanceOf(address) view returns(uint256)","function transfer(address,uint256) returns(bool)"],API=(import.meta.env.VITE_API_BASE_URL||"").replace(/\/$/,"");
-export default function App(){const[p,P]=useState(null),[account,C]=useState(""),[balance,L]=useState(null),[page,G]=useState("dashboard"),[notice,N]=useState(null),[session,S]=useState(sessionStorage.getItem("walletSession")||"");const toast=useCallback((message,type="info")=>N({message,type}),[]),close=useCallback(()=>N(null),[]);
-async function connect(){try{if(!window.ethereum)throw Error("Install MetaMask or another injected wallet.");let provider=new BrowserProvider(window.ethereum),net=await provider.getNetwork();if(net.chainId!==1n){await window.ethereum.request({method:"wallet_switchEthereumChain",params:[{chainId:"0x1"}]});provider=new BrowserProvider(window.ethereum);net=await provider.getNetwork();if(net.chainId!==1n)throw Error("Wallet must be on Ethereum Mainnet (chain ID 1).")}const accounts=await provider.send("eth_requestAccounts",[]),address=accounts[0];P(provider);C(address);const challenge=await fetch(API+"/api/auth/nonce",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({address})});const c=await challenge.json();if(!challenge.ok)throw Error(c.error||"Could not create wallet sign-in challenge.");const signer=await provider.getSigner(),signature=await signer.signMessage(c.message);const verified=await fetch(API+"/api/auth/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({address,message:c.message,signature})}),v=await verified.json();if(!verified.ok)throw Error(v.error||"Wallet authentication failed.");S(v.token);sessionStorage.setItem("walletSession",v.token);toast("Wallet connected and authenticated.","success")}catch(e){toast(e.message||"Wallet connection failed.","error")}}
-function disconnect(){P(null);C("");L(null);S("");sessionStorage.removeItem("walletSession")}
-useEffect(()=>{if(!p||!account)return;let live=true;new Contract(ADDR,ABI,p).balanceOf(account).then(v=>{if(live)L(Number(formatUnits(v,6)).toLocaleString("en-US",{maximumFractionDigits:2}))}).catch(()=>toast("Could not read USDT balance.","error"));return()=>{live=false}},[p,account,toast]);
-useEffect(()=>{if(!window.ethereum)return;const reset=()=>disconnect();window.ethereum.on?.("accountsChanged",reset);window.ethereum.on?.("chainChanged",reset);return()=>{window.ethereum.removeListener?.("accountsChanged",reset);window.ethereum.removeListener?.("chainChanged",reset)}},[]);
-const contract=p?new Contract(ADDR,ABI,p):null;return <><AppLayout page={page} setPage={G} account={account} balance={balance} onConnect={connect} onDisconnect={disconnect}>{page==="dashboard"?<Dashboard balance={balance} account={account} go={G}/>:page==="send"?<Send account={account} provider={p} contract={contract} session={session} toast={toast}/>:page==="activity"?<Activity account={account} session={session}/>:<Settings/>}</AppLayout><Toast notice={notice} onClose={close}/></>}
+import { useEffect, useState, useCallback } from "react";
+import { BrowserProvider, Contract, formatUnits } from "ethers";
+import Dashboard from "./pages/Dashboard.jsx";
+import Send from "./pages/Send.jsx";
+import Activity from "./pages/Activity.jsx";
+import Settings from "./pages/Settings.jsx";
+import Toast from "./components/Toast.jsx";
+import AppLayout from "./components/AppLayout.jsx";
+
+const ADDR = "0xdAC17F958D2ee523a2206206994597C13D831ec7";
+const ABI = ["function balanceOf(address) view returns(uint256)", "function transfer(address,uint256) returns(bool)"];
+const API = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+
+export default function App() {
+  const [provider, setProvider] = useState(null);
+  const [account, setAccount] = useState("");
+  const [balance, setBalance] = useState(null);
+  const [page, setPage] = useState("dashboard");
+  const [notice, setNotice] = useState(null);
+  const [session, setSession] = useState(sessionStorage.getItem("walletSession") || "");
+
+  const toast = useCallback((message, type = "info") => setNotice({ message, type }), []);
+  const close = useCallback(() => setNotice(null), []);
+
+  const refreshBalance = useCallback(async () => {
+    if (!provider || !account) {
+      setBalance(null);
+      return;
+    }
+    try {
+      const raw = await new Contract(ADDR, ABI, provider).balanceOf(account);
+      setBalance(Number(formatUnits(raw, 6)).toLocaleString("en-US", { maximumFractionDigits: 6 }));
+    } catch {
+      toast("Could not refresh the official USDT balance.", "error");
+    }
+  }, [provider, account, toast]);
+
+  async function connect() {
+    try {
+      if (!window.ethereum) throw Error("Install MetaMask or another injected wallet.");
+      let nextProvider = new BrowserProvider(window.ethereum);
+      let network = await nextProvider.getNetwork();
+      if (network.chainId !== 1n) {
+        await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0x1" }] });
+        nextProvider = new BrowserProvider(window.ethereum);
+        network = await nextProvider.getNetwork();
+        if (network.chainId !== 1n) throw Error("Wallet must be on Ethereum Mainnet (chain ID 1).");
+      }
+
+      const accounts = await nextProvider.send("eth_requestAccounts", []);
+      const address = accounts[0];
+      const challengeResponse = await fetch(API + "/api/auth/nonce", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ address })
+      });
+      const challenge = await challengeResponse.json();
+      if (!challengeResponse.ok) throw Error(challenge.error || "Could not create wallet sign-in challenge.");
+
+      const signer = await nextProvider.getSigner();
+      const signature = await signer.signMessage(challenge.message);
+      const verifyResponse = await fetch(API + "/api/auth/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ address, message: challenge.message, signature })
+      });
+      const verified = await verifyResponse.json();
+      if (!verifyResponse.ok) throw Error(verified.error || "Wallet authentication failed.");
+
+      setProvider(nextProvider);
+      setAccount(address);
+      setSession(verified.token);
+      sessionStorage.setItem("walletSession", verified.token);
+      toast("Wallet connected and authenticated.", "success");
+    } catch (error) {
+      toast(error.message || "Wallet connection failed.", "error");
+    }
+  }
+
+  function disconnect() {
+    setProvider(null);
+    setAccount("");
+    setBalance(null);
+    setSession("");
+    sessionStorage.removeItem("walletSession");
+  }
+
+  useEffect(() => {
+    refreshBalance();
+  }, [refreshBalance]);
+
+  useEffect(() => {
+    if (!window.ethereum) return;
+    const reset = () => disconnect();
+    window.ethereum.on?.("accountsChanged", reset);
+    window.ethereum.on?.("chainChanged", reset);
+    return () => {
+      window.ethereum.removeListener?.("accountsChanged", reset);
+      window.ethereum.removeListener?.("chainChanged", reset);
+    };
+  }, []);
+
+  const contract = provider ? new Contract(ADDR, ABI, provider) : null;
+  return <>
+    <AppLayout page={page} setPage={setPage} account={account} balance={balance} onConnect={connect} onDisconnect={disconnect}>
+      {page === "dashboard"
+        ? <Dashboard balance={balance} account={account} go={setPage} />
+        : page === "send"
+          ? <Send account={account} provider={provider} contract={contract} session={session} toast={toast} onTransferComplete={refreshBalance} />
+          : page === "activity"
+            ? <Activity account={account} session={session} />
+            : <Settings />}
+    </AppLayout>
+    <Toast notice={notice} onClose={close} />
+  </>;
+}
