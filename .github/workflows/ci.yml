@@ -65,6 +65,10 @@ jobs:
             }
           '
 
+      - name: Enforce no high or critical vulnerabilities
+        working-directory: ${{ matrix.path }}
+        run: npm audit --audit-level=high
+
       - name: Build frontend or check backend syntax
         working-directory: ${{ matrix.path }}
         run: ${{ matrix.build }}
