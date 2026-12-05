@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: vexachain-backend
+    runtime: node
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ADMIN_API_TOKEN
+        sync: false
+  - type: web
+    name: vexachain-user
+    runtime: static
+    rootDir: frontend-user
+    buildCommand: npm install && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_BASE_URL
+        sync: false
+  - type: web
+    name: vexachain-admin
+    runtime: static
+    rootDir: frontend-administrator-panel
+    buildCommand: npm install && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_BASE_URL
+        sync: false
