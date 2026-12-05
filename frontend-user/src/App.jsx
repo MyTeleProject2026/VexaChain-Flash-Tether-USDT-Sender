@@ -19,6 +19,43 @@ export default function App() {
   const [notice, setNotice] = useState(null);
   const [session, setSession] = useState(sessionStorage.getItem("walletSession") || "");
 
+  // Restore the wallet session after refresh without opening a wallet prompt.
+  useEffect(() => {
+    let cancelled = false;
+    async function restoreSession() {
+      if (!session || !window.ethereum) return;
+      try {
+        const nextProvider = new BrowserProvider(window.ethereum);
+        const network = await nextProvider.getNetwork();
+        if (network.chainId !== 1n) throw Error("Wrong network");
+        const accounts = await nextProvider.send("eth_accounts", []);
+        if (!accounts.length) throw Error("No connected account");
+        const address = accounts[0];
+        const response = await fetch(API + "/api/me", {
+          headers: { Authorization: "Bearer " + session }
+        });
+        const result = await response.json();
+        if (!response.ok || result.user?.wallet_address?.toLowerCase() !== address.toLowerCase()) {
+          throw Error("Saved session does not match the connected wallet");
+        }
+        if (!cancelled) {
+          setProvider(nextProvider);
+          setAccount(address);
+        }
+      } catch {
+        if (!cancelled) {
+          setProvider(null);
+          setAccount("");
+          setBalance(null);
+          setSession("");
+          sessionStorage.removeItem("walletSession");
+        }
+      }
+    }
+    restoreSession();
+    return () => { cancelled = true; };
+  }, []);
+
   const toast = useCallback((message, type = "info") => setNotice({ message, type }), []);
   const close = useCallback(() => setNotice(null), []);
 
