@@ -16,7 +16,7 @@ const ABI = ["event Transfer(address indexed from,address indexed to,uint256 val
 const iface = new Interface(ABI);
 const TRANSFER_TOPIC = iface.getEvent("Transfer").topicHash;
 const databaseUrl = new URL(process.env.DATABASE_URL);
-databaseUrl.searchParams.set("sslmode", /localhost|127\\.0\\.0\\.1/.test(databaseUrl.hostname) ? "disable" : "verify-full");
+databaseUrl.searchParams.set("sslmode", (databaseUrl.hostname === "localhost" || databaseUrl.hostname === "127.0.0.1") ? "disable" : "verify-full");
 const pool = new Pool({ connectionString: databaseUrl.toString() });
 const provider = process.env.ETHEREUM_RPC_URL ? new JsonRpcProvider(process.env.ETHEREUM_RPC_URL, 1) : null;
 const allowedOrigins = (process.env.ALLOWED_ORIGINS || "").split(",").map(x => x.trim()).filter(Boolean);
