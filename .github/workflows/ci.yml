@@ -1,0 +1,68 @@
+name: VexaChain CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify ${{ matrix.app }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: frontend-user
+            path: frontend-user
+            build: npm run build
+          - app: frontend-administrator-panel
+            path: frontend-administrator-panel
+            build: npm run build
+          - app: backend
+            path: backend
+            build: node --check src/server.js
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        working-directory: ${{ matrix.path }}
+        run: npm install --no-audit --no-fund
+
+      - name: Report dependency vulnerabilities
+        working-directory: ${{ matrix.path }}
+        run: |
+          npm audit --json > audit-report.json || true
+          node --input-type=commonjs -e '
+            const report = require("./audit-report.json");
+            const summary = report.metadata?.vulnerabilities || {};
+            console.log("Dependency audit summary:", JSON.stringify(summary));
+            for (const [name, item] of Object.entries(report.vulnerabilities || {})) {
+              console.log(JSON.stringify({
+                package: name,
+                severity: item.severity,
+                direct: item.isDirect,
+                range: item.range,
+                fixAvailable: item.fixAvailable,
+                via: item.via.map(v => typeof v === "string" ? v : v.title)
+              }));
+            }
+          '
+
+      - name: Build frontend or check backend syntax
+        working-directory: ${{ matrix.path }}
+        run: ${{ matrix.build }}
