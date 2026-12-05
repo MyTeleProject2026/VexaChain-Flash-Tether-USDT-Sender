@@ -9,7 +9,15 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
-      - key: ADMIN_API_TOKEN
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: ADMIN_USERNAME
+        sync: false
+      - key: ADMIN_PASSWORD_HASH
+        sync: false
+      - key: ETHEREUM_RPC_URL
         sync: false
       - key: ALLOWED_ORIGINS
         value: https://vexachain-user.onrender.com,https://vexachain-admin.onrender.com
