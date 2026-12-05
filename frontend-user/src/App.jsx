@@ -66,7 +66,9 @@ export default function App() {
     }
     try {
       const raw = await new Contract(ADDR, ABI, provider).balanceOf(account);
-      setBalance(Number(formatUnits(raw, 6)).toLocaleString("en-US", { maximumFractionDigits: 6 }));
+      const whole = raw / 1_000_000n;
+      const fraction = (raw % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
+      setBalance(whole.toLocaleString("en-US") + (fraction ? "." + fraction : ""));
     } catch {
       toast("Could not refresh the official USDT balance.", "error");
     }
