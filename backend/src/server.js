@@ -15,7 +15,9 @@ const TOKEN = "0xdAC17F958D2ee523a2206206994597C13D831ec7";
 const ABI = ["event Transfer(address indexed from,address indexed to,uint256 value)"];
 const iface = new Interface(ABI);
 const TRANSFER_TOPIC = iface.getEvent("Transfer").topicHash;
-const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_URL && process.env.DATABASE_URL.includes("localhost") ? false : { rejectUnauthorized: false } });
+const databaseUrl = new URL(process.env.DATABASE_URL);
+databaseUrl.searchParams.set("sslmode", /localhost|127\\.0\\.0\\.1/.test(databaseUrl.hostname) ? "disable" : "verify-full");
+const pool = new Pool({ connectionString: databaseUrl.toString() });
 const provider = process.env.ETHEREUM_RPC_URL ? new JsonRpcProvider(process.env.ETHEREUM_RPC_URL, 1) : null;
 const allowedOrigins = (process.env.ALLOWED_ORIGINS || "").split(",").map(x => x.trim()).filter(Boolean);
 app.set("trust proxy", 1);
@@ -61,10 +63,26 @@ function requireAdmin(req, res, next) { requireAuth(req, res, () => req.identity
 function validAddress(value) { try { return getAddress(value); } catch { return null; } }
 
 app.get("/health", async (_, res) => {
-  try { await pool.query("SELECT 1"); res.json({ ok: true, database: "connected", service: "vexachain-api", chainId: 1 }); }
-  catch { res.status(503).json({ ok: false, database: "unavailable" }); }
+  let database = "connected";
+  let rpc = "connected";
+  try {
+    await pool.query("SELECT 1");
+    if (!provider) {
+      rpc = "not_configured";
+      return res.status(503).json({ ok: false, database, rpc, chainId: 1 });
+    }
+    const chainId = BigInt(await provider.send("eth_chainId", []));
+    if (chainId !== 1n) {
+      rpc = "wrong_chain";
+      return res.status(503).json({ ok: false, database, rpc, observedChainId: chainId.toString(), expectedChainId: "1" });
+    }
+    await provider.getBlockNumber();
+    res.json({ ok: true, database, rpc, service: "vexachain-api", chainId: 1 });
+  } catch {
+    res.status(503).json({ ok: false, database, rpc: "unavailable" });
+  }
 });
-app.get("/api/public/config", (_, res) => res.json({ chainId: 1, network: "Ethereum Mainnet", token: { symbol: "USDT", decimals: 6, address: TOKEN }, custody: false, platformTransferFee: "0" }));
+app.get("/api/public/config", (_, res) => res.json({ chainId: 1, network: "Ethereum Mainnet", token: { symbol: "USDT", decimals: 6, address: TOKEN }, custody: false, platformTransferFee: "0", transactionVerification: Boolean(provider) }));
 
 app.post("/api/auth/nonce", authLimiter, async (req, res, next) => {
   try {
@@ -101,10 +119,14 @@ app.post("/api/transactions/confirm", requireAuth, writeLimiter, async (req, res
     if (!provider) return res.status(503).json({ error: "Transaction verification is not configured. Set ETHEREUM_RPC_URL on the backend." });
     const hash = req.body?.txHash;
     if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) return res.status(400).json({ error: "Valid transaction hash required." });
-    const receipt = await provider.getTransactionReceipt(hash);
-    if (!receipt || receipt.status !== 1) return res.status(422).json({ error: "Transaction is not confirmed successfully on Ethereum Mainnet." });
+    const chainId = BigInt(await provider.send("eth_chainId", []));
+    if (chainId !== 1n) return res.status(503).json({ error: "The configured RPC endpoint is not connected to Ethereum Mainnet." });
+    // Require two mined confirmations before writing a transfer into user history.
+    const receipt = await provider.waitForTransaction(hash, 2, 90_000);
+    if (!receipt) return res.status(425).json({ error: "Transaction is mined but has not reached two confirmations yet. Refresh Activity shortly." });
+    if (receipt.status !== 1) return res.status(422).json({ error: "Transaction did not succeed on Ethereum Mainnet." });
     const transaction = await provider.getTransaction(hash);
-    if (!transaction) return res.status(422).json({ error: "Transaction not found." });
+    if (!transaction || transaction.chainId !== 1n) return res.status(422).json({ error: "Transaction is not a valid Ethereum Mainnet transaction." });
     const sender = validAddress(transaction.from);
     if (!transaction.to || transaction.to.toLowerCase() !== TOKEN.toLowerCase()) return res.status(422).json({ error: "Transaction was not sent directly to the official Tether USDT contract." });
     if (sender !== getAddress(req.identity.wallet)) return res.status(403).json({ error: "Transaction sender does not match the authenticated wallet." });
