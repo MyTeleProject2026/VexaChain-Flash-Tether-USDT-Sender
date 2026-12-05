@@ -106,9 +106,10 @@ app.post("/api/transactions/confirm", requireAuth, writeLimiter, async (req, res
     const transaction = await provider.getTransaction(hash);
     if (!transaction) return res.status(422).json({ error: "Transaction not found." });
     const sender = validAddress(transaction.from);
+    if (!transaction.to || transaction.to.toLowerCase() !== TOKEN.toLowerCase()) return res.status(422).json({ error: "Transaction was not sent directly to the official Tether USDT contract." });
     if (sender !== getAddress(req.identity.wallet)) return res.status(403).json({ error: "Transaction sender does not match the authenticated wallet." });
-    const log = receipt.logs.find(item => item.address.toLowerCase() === TOKEN.toLowerCase() && item.topics[0] === TRANSFER_TOPIC);
-    if (!log) return res.status(422).json({ error: "No official Tether USDT Transfer event found in this transaction." });
+    const log = receipt.logs.find(item => item.address.toLowerCase() === TOKEN.toLowerCase() && item.topics[0] === TRANSFER_TOPIC && getAddress(item.topics[1].slice(-40)) === sender);
+    if (!log) return res.status(422).json({ error: "No official Tether USDT Transfer event from the authenticated wallet was found." });
     const parsed = iface.parseLog({ topics: log.topics, data: log.data });
     const from = getAddress(parsed.args.from), to = getAddress(parsed.args.to), amount = parsed.args.value.toString();
     if (from !== sender || amount === "0") return res.status(422).json({ error: "Verified token event does not match the wallet sender or a positive transfer." });
