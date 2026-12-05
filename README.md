@@ -21,7 +21,7 @@ Token decimals: 6. Other networks are disabled until their official token contra
 4. Set `VITE_API_BASE_URL` on both static sites to the backend Render URL.
 5. If using custom domains, update `ALLOWED_ORIGINS` and redeploy the backend.
 
-Generate a bcrypt password hash locally:
+Generate a bcrypt password hash locally from the `backend/` directory (where `bcryptjs` is installed):
 ```bash
 node -e "const b=require('bcryptjs'); console.log(b.hashSync(process.argv[1], 12))" 'REPLACE_WITH_A_LONG_UNIQUE_PASSWORD'
 ```
