@@ -1,63 +1,156 @@
-import { useEffect, useState, useCallback } from "react";
-import { BrowserProvider, Contract, formatUnits } from "ethers";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
+import { BrowserProvider, Contract } from "ethers";
+import {
+  useAppKit,
+  useAppKitAccount,
+  useAppKitNetwork,
+  useAppKitProvider,
+  useDisconnect
+} from "@reown/appkit/react";
 import Dashboard from "./pages/Dashboard.jsx";
 import Send from "./pages/Send.jsx";
 import Activity from "./pages/Activity.jsx";
 import Settings from "./pages/Settings.jsx";
 import Toast from "./components/Toast.jsx";
 import AppLayout from "./components/AppLayout.jsx";
+import { appKit } from "./config/appkit.js";
 
 const ADDR = "0xdAC17F958D2ee523a2206206994597C13D831ec7";
 const ABI = ["function balanceOf(address) view returns(uint256)", "function transfer(address,uint256) returns(bool)"];
 const API = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 
 export default function App() {
+  if (!appKit) {
+    return <main style={{maxWidth:640,margin:"12vh auto",padding:24,fontFamily:"system-ui"}}>
+      <h1>Wallet connection is not configured</h1>
+      <p>Set VITE_WALLETCONNECT_PROJECT_ID in the Render user frontend environment and redeploy.</p>
+    </main>;
+  }
+  return <WalletApp />;
+}
+
+function WalletApp() {
   const [provider, setProvider] = useState(null);
   const [account, setAccount] = useState("");
   const [balance, setBalance] = useState(null);
   const [page, setPage] = useState("dashboard");
   const [notice, setNotice] = useState(null);
   const [session, setSession] = useState(sessionStorage.getItem("walletSession") || "");
-
-  // Restore the wallet session after refresh without opening a wallet prompt.
-  useEffect(() => {
-    let cancelled = false;
-    async function restoreSession() {
-      if (!session || !window.ethereum) return;
-      try {
-        const nextProvider = new BrowserProvider(window.ethereum);
-        const network = await nextProvider.getNetwork();
-        if (network.chainId !== 1n) throw Error("Wrong network");
-        const accounts = await nextProvider.send("eth_accounts", []);
-        if (!accounts.length) throw Error("No connected account");
-        const address = accounts[0];
-        const response = await fetch(API + "/api/me", {
-          headers: { Authorization: "Bearer " + session }
-        });
-        const result = await response.json();
-        if (!response.ok || result.user?.wallet_address?.toLowerCase() !== address.toLowerCase()) {
-          throw Error("Saved session does not match the connected wallet");
-        }
-        if (!cancelled) {
-          setProvider(nextProvider);
-          setAccount(address);
-        }
-      } catch {
-        if (!cancelled) {
-          setProvider(null);
-          setAccount("");
-          setBalance(null);
-          setSession("");
-          sessionStorage.removeItem("walletSession");
-        }
-      }
-    }
-    restoreSession();
-    return () => { cancelled = true; };
-  }, []);
+  const authAttempt = useRef("");
+  const { open } = useAppKit();
+  const { address, isConnected } = useAppKitAccount({ namespace: "eip155" });
+  const { chainId } = useAppKitNetwork();
+  const { walletProvider } = useAppKitProvider("eip155");
+  const { disconnect: disconnectWallet } = useDisconnect();
 
   const toast = useCallback((message, type = "info") => setNotice({ message, type }), []);
   const close = useCallback(() => setNotice(null), []);
+
+  // AppKit restores injected and WalletConnect sessions. Authenticate every
+  // newly selected account with the backend's existing nonce/signature flow.
+  useEffect(() => {
+    let cancelled = false;
+    async function authenticate() {
+      if (!isConnected || !address || !walletProvider) {
+        setProvider(null);
+        setAccount("");
+        setBalance(null);
+        setSession("");
+        sessionStorage.removeItem("walletSession");
+        authAttempt.current = "";
+        return;
+      }
+      if (Number(chainId) !== 1) {
+        setProvider(null);
+        setAccount("");
+        setBalance(null);
+        setSession("");
+        sessionStorage.removeItem("walletSession");
+        toast("Please select Ethereum Mainnet (chain ID 1) in your wallet.", "error");
+        return;
+      }
+
+      const attemptKey = address.toLowerCase() + ":1";
+      if (authAttempt.current === attemptKey) return;
+      authAttempt.current = attemptKey;
+
+      try {
+        const nextProvider = new BrowserProvider(walletProvider);
+        const network = await nextProvider.getNetwork();
+        if (network.chainId !== 1n) throw Error("Wallet must be connected to Ethereum Mainnet.");
+
+        const savedToken = sessionStorage.getItem("walletSession") || "";
+        if (savedToken) {
+          const savedResponse = await fetch(API + "/api/me", {
+            headers: { Authorization: "Bearer " + savedToken }
+          });
+          const saved = await savedResponse.json();
+          if (savedResponse.ok && saved.user?.wallet_address?.toLowerCase() === address.toLowerCase()) {
+            if (!cancelled) {
+              setProvider(nextProvider);
+              setAccount(address);
+              setSession(savedToken);
+            }
+            return;
+          }
+        }
+
+        const challengeResponse = await fetch(API + "/api/auth/nonce", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ address })
+        });
+        const challenge = await challengeResponse.json();
+        if (!challengeResponse.ok) throw Error(challenge.error || "Could not create wallet sign-in challenge.");
+
+        const signer = await nextProvider.getSigner(address);
+        const signature = await signer.signMessage(challenge.message);
+        const verifyResponse = await fetch(API + "/api/auth/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ address, message: challenge.message, signature })
+        });
+        const verified = await verifyResponse.json();
+        if (!verifyResponse.ok) throw Error(verified.error || "Wallet authentication failed.");
+
+        if (!cancelled) {
+          setProvider(nextProvider);
+          setAccount(address);
+          setSession(verified.token);
+          sessionStorage.setItem("walletSession", verified.token);
+          toast("Wallet connected and authenticated.", "success");
+        }
+      } catch (error) {
+        authAttempt.current = "";
+        if (!cancelled) {
+          setProvider(null);
+          setAccount("");
+          setSession("");
+          sessionStorage.removeItem("walletSession");
+          toast(error.message || "Wallet authentication failed.", "error");
+        }
+      }
+    }
+    authenticate();
+    return () => { cancelled = true; };
+  }, [address, isConnected, walletProvider, chainId, toast]);
+
+  const connect = useCallback(() => {
+    open({ view: "Connect", namespace: "eip155" });
+  }, [open]);
+
+  const disconnect = useCallback(async () => {
+    try {
+      await disconnectWallet({ namespace: "eip155" });
+    } finally {
+      setProvider(null);
+      setAccount("");
+      setBalance(null);
+      setSession("");
+      sessionStorage.removeItem("walletSession");
+      authAttempt.current = "";
+    }
+  }, [disconnectWallet]);
 
   const refreshBalance = useCallback(async () => {
     if (!provider || !account) {
@@ -74,72 +167,10 @@ export default function App() {
     }
   }, [provider, account, toast]);
 
-  async function connect() {
-    try {
-      if (!window.ethereum) throw Error("Install MetaMask or another injected wallet.");
-      let nextProvider = new BrowserProvider(window.ethereum);
-      let network = await nextProvider.getNetwork();
-      if (network.chainId !== 1n) {
-        await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0x1" }] });
-        nextProvider = new BrowserProvider(window.ethereum);
-        network = await nextProvider.getNetwork();
-        if (network.chainId !== 1n) throw Error("Wallet must be on Ethereum Mainnet (chain ID 1).");
-      }
+  useEffect(() => { refreshBalance(); }, [refreshBalance]);
 
-      const accounts = await nextProvider.send("eth_requestAccounts", []);
-      const address = accounts[0];
-      const challengeResponse = await fetch(API + "/api/auth/nonce", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ address })
-      });
-      const challenge = await challengeResponse.json();
-      if (!challengeResponse.ok) throw Error(challenge.error || "Could not create wallet sign-in challenge.");
+  const contract = useMemo(() => provider ? new Contract(ADDR, ABI, provider) : null, [provider]);
 
-      const signer = await nextProvider.getSigner();
-      const signature = await signer.signMessage(challenge.message);
-      const verifyResponse = await fetch(API + "/api/auth/verify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ address, message: challenge.message, signature })
-      });
-      const verified = await verifyResponse.json();
-      if (!verifyResponse.ok) throw Error(verified.error || "Wallet authentication failed.");
-
-      setProvider(nextProvider);
-      setAccount(address);
-      setSession(verified.token);
-      sessionStorage.setItem("walletSession", verified.token);
-      toast("Wallet connected and authenticated.", "success");
-    } catch (error) {
-      toast(error.message || "Wallet connection failed.", "error");
-    }
-  }
-
-  function disconnect() {
-    setProvider(null);
-    setAccount("");
-    setBalance(null);
-    setSession("");
-    sessionStorage.removeItem("walletSession");
-  }
-
-  useEffect(() => {
-    refreshBalance();
-  }, [refreshBalance]);
-
-  useEffect(() => {
-    if (!window.ethereum) return;
-    const reset = () => disconnect();
-    window.ethereum.on?.("accountsChanged", reset);
-    window.ethereum.on?.("chainChanged", reset);
-    return () => {
-      window.ethereum.removeListener?.("accountsChanged", reset);
-      window.ethereum.removeListener?.("chainChanged", reset);
-    };
-  }, []);
-
-  const contract = provider ? new Contract(ADDR, ABI, provider) : null;
   return <>
     <AppLayout page={page} setPage={setPage} account={account} balance={balance} onConnect={connect} onDisconnect={disconnect}>
       {page === "dashboard"
