@@ -138,12 +138,20 @@ app.post("/api/transactions/confirm", requireAuth, writeLimiter, async (req, res
     const sender = validAddress(transaction.from);
     if (!transaction.to || transaction.to.toLowerCase() !== TOKEN.toLowerCase()) return res.status(422).json({ error: "Transaction was not sent directly to the official Tether USDT contract." });
     if (sender !== getAddress(req.identity.wallet)) return res.status(403).json({ error: "Transaction sender does not match the authenticated wallet." });
-    const log = receipt.logs.find(item => item.address.toLowerCase() === TOKEN.toLowerCase() && item.topics[0] === TRANSFER_TOPIC && getAddress(item.topics[1].slice(-40)) === sender);
-    if (!log) return res.status(422).json({ error: "No official Tether USDT Transfer event from the authenticated wallet was found." });
-    const parsed = iface.parseLog({ topics: log.topics, data: log.data });
+    // Match the complete transfer intent, not merely the first event emitted by this token.
+    const matchingLogs = receipt.logs.filter(item => {
+      if (item.address.toLowerCase() !== TOKEN.toLowerCase() || item.topics[0] !== TRANSFER_TOPIC || item.topics.length < 3) return false;
+      try {
+        const parsedLog = iface.parseLog({ topics: item.topics, data: item.data });
+        return getAddress(parsedLog.args.from) === sender &&
+          getAddress(parsedLog.args.to) === expectedTo &&
+          parsedLog.args.value.toString() === expectedAmount;
+      } catch { return false; }
+    });
+    if (matchingLogs.length !== 1) return res.status(422).json({ error: matchingLogs.length ? "Transaction contains ambiguous matching USDT transfer events." : "No official Tether USDT Transfer event matches the authenticated sender, requested recipient and exact amount." });
+    const parsed = iface.parseLog({ topics: matchingLogs[0].topics, data: matchingLogs[0].data });
     const from = getAddress(parsed.args.from), to = getAddress(parsed.args.to), amount = parsed.args.value.toString();
-    if (from !== sender || amount === "0") return res.status(422).json({ error: "Verified token event does not match the wallet sender or a positive transfer." });
-    if (to !== expectedTo || amount !== expectedAmount) return res.status(422).json({ error: "On-chain recipient or amount does not match the transfer details submitted for verification." });
+    if (from !== sender || to !== expectedTo || amount !== expectedAmount || amount === "0") return res.status(422).json({ error: "Verified USDT transfer does not match the requested sender, recipient and positive amount." });
     const user = await pool.query("SELECT id FROM users WHERE wallet_address=$1", [sender]);
     if (!user.rowCount) return res.status(404).json({ error: "Wallet profile not found." });
     const saved = await pool.query("INSERT INTO transactions(tx_hash,user_id,from_address,to_address,token_address,amount,block_number) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(tx_hash) DO NOTHING RETURNING tx_hash", [hash, user.rows[0].id, sender, to, TOKEN, amount, receipt.blockNumber]);
