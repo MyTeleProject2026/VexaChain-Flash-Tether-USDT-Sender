@@ -99,12 +99,12 @@ app.post("/api/auth/verify", authLimiter, async (req, res, next) => {
   try {
     const address = validAddress(req.body?.address), signature = req.body?.signature, message = req.body?.message;
     if (!address || typeof signature !== "string" || typeof message !== "string" || !isHexString(signature)) return res.status(400).json({ error: "Address, message and wallet signature are required." });
-    const row = await pool.query("SELECT nonce FROM wallet_nonces WHERE wallet_address=$1 AND expires_at>NOW()", [address]);
-    if (!row.rowCount) return res.status(401).json({ error: "Sign-in challenge expired. Request a new one." });
+    // Atomically consume the challenge before verifying it so concurrent replay requests cannot both succeed.
+    const row = await pool.query("DELETE FROM wallet_nonces WHERE wallet_address=$1 AND expires_at>NOW() RETURNING nonce", [address]);
+    if (!row.rowCount) return res.status(401).json({ error: "Sign-in challenge expired or already used. Request a new one." });
     const expected = `VexaChain wallet sign-in\nWallet: ${address}\nChain: Ethereum Mainnet (1)\nNonce: ${row.rows[0].nonce}\nPurpose: Authenticate this wallet with VexaChain. No transaction or token approval is being requested.`;
-    if (message !== expected || getAddress(verifyMessage(message, signature)) !== address) return res.status(401).json({ error: "Wallet signature could not be verified." });
+    if (message !== expected || getAddress(verifyMessage(message, signature)) !== address) return res.status(401).json({ error: "Wallet signature could not be verified. Request a new sign-in challenge." });
     const result = await pool.query("INSERT INTO users(wallet_address) VALUES($1) ON CONFLICT(wallet_address) DO UPDATE SET last_seen_at=NOW() RETURNING id,wallet_address,created_at", [address]);
-    await pool.query("DELETE FROM wallet_nonces WHERE wallet_address=$1", [address]);
     res.json({ token: issueToken({ sub: String(result.rows[0].id), wallet: address, role: "user" }), user: result.rows[0] });
   } catch (e) { next(e); }
 });
