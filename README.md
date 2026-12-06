@@ -1,45 +1,32 @@
-# VexaChain — Non-custodial Ethereum USDT Wallet
+# VexaChain — VEXA-DEMO temporary ledger
 
-Transfers existing, genuine Tether USDT from a user's own wallet. It does not mint, simulate, disguise, or expire tokens. No platform transfer fee; users pay Ethereum network gas in ETH.
+VexaChain DEMO mode creates temporary **off-chain demonstration records** for EVM wallet addresses. The asset is named **VexaChain Demo Token (VEXA-DEMO)**. It is not Tether, USDT, a blockchain token, proof of funds, or redeemable value.
 
-## Services
-- `backend/`: Express API, PostgreSQL persistence, signed-wallet authentication, receipt/event verification and admin API.
-- `frontend-user/`: React wallet dashboard, send, verified activity and settings.
-- `frontend-administrator-panel/`: separate administrator login, overview, wallet directory and verified transaction table.
-- `render.yaml`: three independent Render services.
-- `.github/workflows/build.yml`: CI builds.
+## Existing services retained
+- `backend/`: Express API, PostgreSQL persistence, signed-wallet authentication, demo issuance and expiry API, administrator API.
+- `frontend-user/`: React wallet connection, VEXA-DEMO creation, balance view and activity.
+- `frontend-administrator-panel/`: separate administrator login, demo issuance reporting, wallet directory, audit log and read-only legacy transfer history.
+- `render.yaml`: existing three-service Render configuration.
 
-## Ethereum contract
-Ethereum Mainnet (chain ID 1), official Tether ERC-20 contract:
-`0xdAC17F958D2ee523a2206206994597C13D831ec7`.
-Token decimals: 6. Other networks are disabled until their official token contracts are independently verified.
+## DEMO behavior
 
-## Render deployment
-1. Create a managed PostgreSQL database on Render (or another trusted PostgreSQL provider).
-2. Import this repository as a Render Blueprint.
-3. Set backend environment variables: `DATABASE_URL`, `JWT_SECRET` (at least 32 random characters), `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH` (bcrypt hash), `ETHEREUM_RPC_URL` (trusted Ethereum mainnet JSON-RPC endpoint), and `ALLOWED_ORIGINS` (exact comma-separated user/admin site URLs).
-4. Set `VITE_API_BASE_URL` on both static sites to the backend Render URL.
-5. If using custom domains, update `ALLOWED_ORIGINS` and redeploy the backend.
+Wallet connection is provided by the Reown AppKit 1.8.24 with the wallet package's Zod dependency pinned to patched 4.6.6+.
+- Connect an EVM wallet using Reown AppKit / WalletConnect.
+- Authenticate wallet ownership using a one-time EIP-191 signature. The signature does not authorize a token transfer.
+- Create a VEXA-DEMO ledger record for an EVM recipient address.
+- Supported durations: 1h, 6h, 12h, 24h, 3d, 7d and 30d.
+- Active demo balances are aggregated by recipient address and expire automatically.
+- No genuine USDT, treasury reserve, platform purchase fee, private key, token approval or blockchain transaction is used.
+- This off-chain release does not charge network gas and does not change balances shown by MetaMask, Trust Wallet, Coinbase Wallet, explorers or exchanges. Recipient records are visible in the VexaChain demo ledger only.
 
-Generate a bcrypt password hash locally from the `backend/` directory (where `bcryptjs` is installed):
-```bash
-node -e "const b=require('bcryptjs'); console.log(b.hashSync(process.argv[1], 12))" 'REPLACE_WITH_A_LONG_UNIQUE_PASSWORD'
-```
-Generate the JWT secret with `openssl rand -hex 32`. Never commit secrets, database URLs, RPC keys, private keys or seed phrases.
+## Asset and safety boundaries
+VEXA-DEMO is separate from Tether. It must not use Tether's name, ticker, logo, contract address or token metadata. It cannot be transferred, traded, withdrawn, redeemed or represented as payment or proof of funds. The API and UI label the record as a simulation.
 
-## Authentication and verification
-- Wallet sign-in uses a one-time nonce and EIP-191 signature; it does not request token approval or transfer.
-- The API stores wallet addresses and verified transfer metadata only. It never stores private keys or seed phrases.
-- Transactions are recorded only after the backend checks a successful Ethereum mainnet receipt, a direct call to the official USDT contract, and a matching Transfer event from the authenticated wallet.
-- A transaction hash submitted by the browser is not trusted until backend verification succeeds.
-- Administrator login checks a bcrypt password hash and issues a short-lived JWT.
-- Rate limits are applied to authentication and transaction recording endpoints.
+The previous genuine-USDT transaction rows remain in the database for audit continuity and are displayed read-only in the administrator panel. The old transaction-confirmation API now returns HTTP 410 in DEMO mode.
 
-## Operational notes
-- The API initializes PostgreSQL tables automatically at startup. Configure managed database backups.
-- Keep the Ethereum RPC endpoint reliable and protect provider API keys.
-- Monitor Render logs and GitHub Actions builds before opening the service to users.
-- Transfers are irreversible. Verify recipient, amount, network and token contract before signing. This is not a proof-of-funds generator or a temporary-token service.
+## Render and Neon
+The existing Render services and Neon production database are preserved. The backend creates the additive `demo_issuances` table and indexes during normal startup; existing user, nonce, transaction and audit tables are not dropped or rewritten.
 
-## Local development
-Install dependencies in `backend/`, `frontend-user/`, and `frontend-administrator-panel/`. Configure backend environment variables before starting it. Set `VITE_API_BASE_URL` in both frontend build environments to the API URL.
+Required backend variables: `DATABASE_URL`, `JWT_SECRET` (at least 32 random characters), `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`, and `ALLOWED_ORIGINS`. `ETHEREUM_RPC_URL` is no longer required for DEMO ledger operation. The user frontend requires `VITE_WALLETCONNECT_PROJECT_ID` and `VITE_API_BASE_URL`; the administrator frontend requires `VITE_API_BASE_URL`.
+
+Never commit secrets, database URLs, RPC keys, private keys or seed phrases.

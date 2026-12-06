@@ -6,19 +6,14 @@ import pg from "pg";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { randomBytes } from "node:crypto";
-import { JsonRpcProvider, Interface, getAddress, verifyMessage, formatUnits, isHexString } from "ethers";
+import { getAddress, verifyMessage, formatUnits, parseUnits, isHexString } from "ethers";
 
 const { Pool } = pg;
 const app = express();
 const port = process.env.PORT || 10000;
-const TOKEN = "0xdAC17F958D2ee523a2206206994597C13D831ec7";
-const ABI = ["event Transfer(address indexed from,address indexed to,uint256 value)"];
-const iface = new Interface(ABI);
-const TRANSFER_TOPIC = iface.getEvent("Transfer").topicHash;
 const databaseUrl = new URL(process.env.DATABASE_URL);
 databaseUrl.searchParams.set("sslmode", (databaseUrl.hostname === "localhost" || databaseUrl.hostname === "127.0.0.1") ? "disable" : "verify-full");
 const pool = new Pool({ connectionString: databaseUrl.toString() });
-const provider = process.env.ETHEREUM_RPC_URL ? new JsonRpcProvider(process.env.ETHEREUM_RPC_URL, 1) : null;
 const allowedOrigins = (process.env.ALLOWED_ORIGINS || "").split(",").map(x => x.trim()).filter(Boolean);
 app.set("trust proxy", 1);
 app.use(helmet());
@@ -52,6 +47,19 @@ async function initialize() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS transactions_user_created_idx ON transactions(user_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS demo_issuances (
+      id BIGSERIAL PRIMARY KEY,
+      issuer_user_id BIGINT NOT NULL REFERENCES users(id),
+      issuer_address VARCHAR(42) NOT NULL,
+      recipient_address VARCHAR(42) NOT NULL,
+      amount_base_units NUMERIC(78,0) NOT NULL CHECK (amount_base_units > 0),
+      duration_seconds INTEGER NOT NULL CHECK (duration_seconds IN (3600,21600,43200,86400,259200,604800,2592000)),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      expires_at TIMESTAMPTZ NOT NULL,
+      status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active','expired'))
+    );
+    CREATE INDEX IF NOT EXISTS demo_issuances_recipient_expiry_idx ON demo_issuances(recipient_address, expires_at DESC);
+    CREATE INDEX IF NOT EXISTS demo_issuances_issuer_created_idx ON demo_issuances(issuer_user_id, created_at DESC);
     CREATE TABLE IF NOT EXISTS admin_audit_logs (
       id BIGSERIAL PRIMARY KEY,
       action VARCHAR(80) NOT NULL,
@@ -72,29 +80,14 @@ function requireAdmin(req, res, next) { requireAuth(req, res, () => req.identity
 function validAddress(value) { try { return getAddress(value); } catch { return null; } }
 
 app.get("/health", async (_, res) => {
-  let database = "unavailable";
-  let rpc = "unavailable";
-  try {
-    await pool.query("SELECT 1");
-    database = "connected";
-    if (!provider) {
-      rpc = "not_configured";
-      return res.status(503).json({ ok: false, database, rpc, chainId: 1 });
-    }
-    rpc = "checking";
-    const chainId = BigInt(await provider.send("eth_chainId", []));
-    if (chainId !== 1n) {
-      rpc = "wrong_chain";
-      return res.status(503).json({ ok: false, database, rpc, observedChainId: chainId.toString(), expectedChainId: "1" });
-    }
-    await provider.getBlockNumber();
-    rpc = "connected";
-    res.json({ ok: true, database, rpc, service: "vexachain-api", chainId: 1 });
-  } catch {
-    res.status(503).json({ ok: false, database, rpc: "unavailable" });
-  }
+  try { await pool.query("SELECT 1"); res.json({ ok:true, database:"connected", service:"vexachain-api", mode:"demo-ledger", blockchainRequired:false }); }
+  catch { res.status(503).json({ ok:false, database:"unavailable", service:"vexachain-api", mode:"demo-ledger" }); }
 });
-app.get("/api/public/config", (_, res) => res.json({ chainId: 1, network: "Ethereum Mainnet", token: { symbol: "USDT", decimals: 6, address: TOKEN }, custody: false, platformTransferFee: "0", transactionVerification: Boolean(provider) }));
+app.get("/api/public/config", (_, res) => res.json({
+  mode:"demo", asset:{name:"VexaChain Demo Token",symbol:"VEXA-DEMO",decimals:6},
+  ledger:"off-chain", transferable:false, redeemable:false, blockchainRequired:false,
+  platformFee:"0", disclaimer:"VEXA-DEMO is a simulated ledger balance. It is not Tether, USDT, cryptocurrency, or redeemable value."
+}));
 
 app.post("/api/auth/nonce", authLimiter, async (req, res, next) => {
   try {
@@ -103,7 +96,7 @@ app.post("/api/auth/nonce", authLimiter, async (req, res, next) => {
     // Remove expired challenges so abandoned sign-in attempts do not accumulate indefinitely.
     await pool.query("DELETE FROM wallet_nonces WHERE expires_at <= NOW()");
     await pool.query("INSERT INTO wallet_nonces(wallet_address,nonce,expires_at) VALUES($1,$2,NOW()+INTERVAL '10 minutes') ON CONFLICT(wallet_address) DO UPDATE SET nonce=EXCLUDED.nonce,expires_at=EXCLUDED.expires_at", [address, nonce]);
-    res.json({ nonce, message: `VexaChain wallet sign-in\nWallet: ${address}\nChain: Ethereum Mainnet (1)\nNonce: ${nonce}\nPurpose: Authenticate this wallet with VexaChain. No transaction or token approval is being requested.` });
+    res.json({ nonce, message: `VexaChain wallet sign-in\nWallet: ${address}\nChain: EVM wallet ownership proof (no transaction)\nNonce: ${nonce}\nPurpose: Authenticate this wallet with VexaChain. No transaction or token approval is being requested.` });
   } catch (e) { next(e); }
 });
 app.post("/api/auth/verify", authLimiter, async (req, res, next) => {
@@ -113,7 +106,7 @@ app.post("/api/auth/verify", authLimiter, async (req, res, next) => {
     // Atomically consume the challenge before verifying it so concurrent replay requests cannot both succeed.
     const row = await pool.query("DELETE FROM wallet_nonces WHERE wallet_address=$1 AND expires_at>NOW() RETURNING nonce", [address]);
     if (!row.rowCount) return res.status(401).json({ error: "Sign-in challenge expired or already used. Request a new one." });
-    const expected = `VexaChain wallet sign-in\nWallet: ${address}\nChain: Ethereum Mainnet (1)\nNonce: ${row.rows[0].nonce}\nPurpose: Authenticate this wallet with VexaChain. No transaction or token approval is being requested.`;
+    const expected = `VexaChain wallet sign-in\nWallet: ${address}\nChain: EVM wallet ownership proof (no transaction)\nNonce: ${row.rows[0].nonce}\nPurpose: Authenticate this wallet with VexaChain. No transaction or token approval is being requested.`;
     if (message !== expected || getAddress(verifyMessage(message, signature)) !== address) return res.status(401).json({ error: "Wallet signature could not be verified. Request a new sign-in challenge." });
     const result = await pool.query("INSERT INTO users(wallet_address) VALUES($1) ON CONFLICT(wallet_address) DO UPDATE SET last_seen_at=NOW() RETURNING id,wallet_address,created_at", [address]);
     res.json({ token: issueToken({ sub: String(result.rows[0].id), wallet: address, role: "user" }), user: result.rows[0] });
@@ -123,51 +116,55 @@ app.get("/api/me", requireAuth, async (req, res, next) => {
   try { if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." }); const q = await pool.query("SELECT id,wallet_address,created_at,last_seen_at FROM users WHERE id=$1", [req.identity.sub]); if (!q.rowCount) return res.status(404).json({ error: "User not found." }); res.json({ user: q.rows[0] }); }
   catch (e) { next(e); }
 });
+const DEMO_DURATIONS = new Set([3600,21600,43200,86400,259200,604800,2592000]);
+const DEMO_MAX_BASE_UNITS = 10n ** 30n;
+async function expireDemoIssuances() {
+  await pool.query("UPDATE demo_issuances SET status='expired' WHERE status='active' AND expires_at <= NOW()");
+}
+app.post("/api/demo/issuances", requireAuth, writeLimiter, async (req,res,next) => {
+  try {
+    if(req.identity.role!=="user") return res.status(403).json({error:"User account required."});
+    const recipient=validAddress(req.body?.recipient), amountText=req.body?.amount, durationSeconds=Number(req.body?.durationSeconds);
+    if(!recipient) return res.status(400).json({error:"Enter a valid EVM recipient address."});
+    if(typeof amountText!=="string" || !/^\d{1,24}(?:\.\d{1,6})?$/.test(amountText)) return res.status(400).json({error:"Enter a positive demo amount with up to six decimal places."});
+    const amountBaseUnits=parseUnits(amountText,6);
+    if(amountBaseUnits<=0n || amountBaseUnits>DEMO_MAX_BASE_UNITS) return res.status(400).json({error:"Demo amount is outside the supported range."});
+    if(!DEMO_DURATIONS.has(durationSeconds)) return res.status(400).json({error:"Choose 1h, 6h, 12h, 24h, 3d, 7d or 30d."});
+    const user=await pool.query("SELECT id,wallet_address FROM users WHERE id=$1",[req.identity.sub]);
+    if(!user.rowCount || user.rows[0].wallet_address.toLowerCase()!==req.identity.wallet.toLowerCase()) return res.status(401).json({error:"Authenticated wallet profile unavailable. Sign in again."});
+    const saved=await pool.query("INSERT INTO demo_issuances(issuer_user_id,issuer_address,recipient_address,amount_base_units,duration_seconds,expires_at) VALUES($1,$2,$3,$4,$5,NOW()+($5 * INTERVAL '1 second')) RETURNING id,issuer_address,recipient_address,amount_base_units::text,duration_seconds,created_at,expires_at,status",[user.rows[0].id,user.rows[0].wallet_address,recipient,amountBaseUnits.toString(),durationSeconds]);
+    const item=saved.rows[0];
+    await pool.query("INSERT INTO admin_audit_logs(action,actor,details,ip_address) VALUES($1,$2,$3::jsonb,$4)",["demo.issuance.created",user.rows[0].wallet_address,JSON.stringify({id:item.id,recipient,amount:formatUnits(amountBaseUnits,6),durationSeconds}),req.ip]);
+    res.status(201).json({issuance:{...item,amount:formatUnits(item.amount_base_units,6),asset:"VEXA-DEMO",disclaimer:"Off-chain demonstration record only; not a blockchain token or USDT."}});
+  } catch(e){next(e);}
+});
+app.get("/api/demo/issuances",requireAuth,async(req,res,next)=>{
+  try{
+    if(req.identity.role!=="user") return res.status(403).json({error:"User account required."});
+    await expireDemoIssuances();
+    const q=await pool.query("SELECT id,issuer_address,recipient_address,amount_base_units::text,duration_seconds,created_at,expires_at,CASE WHEN expires_at<=NOW() THEN 'expired' ELSE status END AS status FROM demo_issuances WHERE issuer_user_id=$1 OR lower(recipient_address)=lower($2) ORDER BY created_at DESC LIMIT 100",[req.identity.sub,req.identity.wallet]);
+    res.json({asset:"VEXA-DEMO",issuances:q.rows.map(x=>({...x,amount:formatUnits(x.amount_base_units,6)})),disclaimer:"Off-chain demo records only; not spendable tokens."});
+  }catch(e){next(e);}
+});
+app.get("/api/demo/balance/:address",async(req,res,next)=>{
+  try{
+    const address=validAddress(req.params.address);
+    if(!address) return res.status(400).json({error:"Valid EVM wallet address required."});
+    await expireDemoIssuances();
+    const [balance,records]=await Promise.all([
+      pool.query("SELECT COALESCE(SUM(amount_base_units),0)::text AS amount FROM demo_issuances WHERE lower(recipient_address)=lower($1) AND status='active' AND expires_at>NOW()",[address]),
+      pool.query("SELECT id,issuer_address,amount_base_units::text,duration_seconds,created_at,expires_at,status FROM demo_issuances WHERE lower(recipient_address)=lower($1) ORDER BY created_at DESC LIMIT 50",[address])
+    ]);
+    res.json({address,asset:{name:"VexaChain Demo Token",symbol:"VEXA-DEMO",decimals:6},activeBalance:formatUnits(balance.rows[0].amount,6),activeRecords:records.rows.filter(x=>x.status==="active"&&new Date(x.expires_at)>new Date()).length,issuances:records.rows.map(x=>({...x,amount:formatUnits(x.amount_base_units,6)})),ledger:"off-chain",disclaimer:"VEXA-DEMO is visible only in VexaChain's demonstration ledger. It is not Tether, USDT, a blockchain asset, or redeemable value."});
+  }catch(e){next(e);}
+});
 app.get("/api/transactions", requireAuth, async (req, res, next) => {
   try { if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." }); const q = await pool.query("SELECT tx_hash,from_address,to_address,token_address,amount::text,block_number,created_at FROM transactions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100", [req.identity.sub]); res.json({ transactions: q.rows.map(x => ({ ...x, amount: formatUnits(x.amount, 6), explorerUrl: `https://etherscan.io/tx/${x.tx_hash}` })) }); }
   catch (e) { next(e); }
 });
-app.post("/api/transactions/confirm", requireAuth, writeLimiter, async (req, res, next) => {
-  try {
-    if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." });
-    if (!provider) return res.status(503).json({ error: "Transaction verification is not configured. Set ETHEREUM_RPC_URL on the backend." });
-    const hash = req.body?.txHash;
-    const expectedTo = validAddress(req.body?.to);
-    const expectedAmount = req.body?.amountBaseUnits;
-    if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) return res.status(400).json({ error: "Valid transaction hash required." });
-    if (!expectedTo || typeof expectedAmount !== "string" || !/^[1-9][0-9]*$/.test(expectedAmount)) return res.status(400).json({ error: "Expected recipient and positive token amount are required for verification." });
-    const chainId = BigInt(await provider.send("eth_chainId", []));
-    if (chainId !== 1n) return res.status(503).json({ error: "The configured RPC endpoint is not connected to Ethereum Mainnet." });
-    // Require two mined confirmations before writing a transfer into user history.
-    const receipt = await provider.waitForTransaction(hash, 2, 90_000);
-    if (!receipt) return res.status(425).json({ error: "Transaction is mined but has not reached two confirmations yet. Refresh Activity shortly." });
-    if (receipt.status !== 1) return res.status(422).json({ error: "Transaction did not succeed on Ethereum Mainnet." });
-    const transaction = await provider.getTransaction(hash);
-    if (!transaction || transaction.chainId !== 1n) return res.status(422).json({ error: "Transaction is not a valid Ethereum Mainnet transaction." });
-    const sender = validAddress(transaction.from);
-    if (!transaction.to || transaction.to.toLowerCase() !== TOKEN.toLowerCase()) return res.status(422).json({ error: "Transaction was not sent directly to the official Tether USDT contract." });
-    if (sender !== getAddress(req.identity.wallet)) return res.status(403).json({ error: "Transaction sender does not match the authenticated wallet." });
-    // Match the complete transfer intent, not merely the first event emitted by this token.
-    const matchingLogs = receipt.logs.filter(item => {
-      if (item.address.toLowerCase() !== TOKEN.toLowerCase() || item.topics[0] !== TRANSFER_TOPIC || item.topics.length < 3) return false;
-      try {
-        const parsedLog = iface.parseLog({ topics: item.topics, data: item.data });
-        return getAddress(parsedLog.args.from) === sender &&
-          getAddress(parsedLog.args.to) === expectedTo &&
-          parsedLog.args.value.toString() === expectedAmount;
-      } catch { return false; }
-    });
-    if (matchingLogs.length !== 1) return res.status(422).json({ error: matchingLogs.length ? "Transaction contains ambiguous matching USDT transfer events." : "No official Tether USDT Transfer event matches the authenticated sender, requested recipient and exact amount." });
-    const parsed = iface.parseLog({ topics: matchingLogs[0].topics, data: matchingLogs[0].data });
-    const from = getAddress(parsed.args.from), to = getAddress(parsed.args.to), amount = parsed.args.value.toString();
-    if (from !== sender || to !== expectedTo || amount !== expectedAmount || amount === "0") return res.status(422).json({ error: "Verified USDT transfer does not match the requested sender, recipient and positive amount." });
-    const user = await pool.query("SELECT id FROM users WHERE wallet_address=$1", [sender]);
-    if (!user.rowCount) return res.status(404).json({ error: "Wallet profile not found." });
-    const saved = await pool.query("INSERT INTO transactions(tx_hash,user_id,from_address,to_address,token_address,amount,block_number) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(tx_hash) DO NOTHING RETURNING tx_hash", [hash, user.rows[0].id, sender, to, TOKEN, amount, receipt.blockNumber]);
-    if (saved.rowCount) await pool.query("INSERT INTO admin_audit_logs(action,actor,details,ip_address) VALUES($1,$2,$3::jsonb,$4)", ["transaction.verified", sender, JSON.stringify({ txHash: hash, recipient: to, amount: formatUnits(amount, 6), blockNumber: receipt.blockNumber }), req.ip]);
-    res.status(saved.rowCount ? 201 : 200).json({ verified: true, alreadyRecorded: !saved.rowCount, transaction: { hash, from, to, amount: formatUnits(amount, 6), blockNumber: receipt.blockNumber, explorerUrl: `https://etherscan.io/tx/${hash}` } });
-  } catch (e) { next(e); }
-});
+app.post("/api/transactions/confirm", requireAuth, (_, res) => res.status(410).json({
+  error:"Real-USDT transfer recording is disabled in DEMO mode. Use the VEXA-DEMO ledger endpoint."
+}));
 
 app.post("/api/admin/login", authLimiter, async (req, res) => {
   const username = process.env.ADMIN_USERNAME, hash = process.env.ADMIN_PASSWORD_HASH;
@@ -180,15 +177,28 @@ app.post("/api/admin/login", authLimiter, async (req, res) => {
   await pool.query("INSERT INTO admin_audit_logs(action,actor,details,ip_address) VALUES($1,$2,$3::jsonb,$4)", ["admin.login_succeeded", username, JSON.stringify({ role: "admin" }), req.ip]);
   res.json({ token: issueToken({ sub: "admin", role: "admin" }), expiresIn: "12h" });
 });
-app.get("/api/admin/overview", requireAdmin, async (_, res, next) => {
-  try {
-    const [users, txs, volume] = await Promise.all([pool.query("SELECT COUNT(*)::int AS count FROM users"), pool.query("SELECT COUNT(*)::int AS count FROM transactions"), pool.query("SELECT COALESCE(SUM(amount),0)::text AS raw FROM transactions")]);
-    res.json({ status: "operational", custody: false, networks: ["Ethereum Mainnet"], transferMode: "wallet-signed", platformTransferFee: "0", users: users.rows[0].count, verifiedTransactions: txs.rows[0].count, recordedVolumeUSDT: formatUnits(volume.rows[0].raw, 6), updatedAt: new Date().toISOString() });
-  } catch (e) { next(e); }
+app.get("/api/admin/overview",requireAdmin,async(_,res,next)=>{
+ try{
+  const [users,issuances,active,volume,legacy]=await Promise.all([
+   pool.query("SELECT COUNT(*)::int AS count FROM users"),
+   pool.query("SELECT COUNT(*)::int AS count FROM demo_issuances"),
+   pool.query("SELECT COUNT(*)::int AS count FROM demo_issuances WHERE status='active' AND expires_at>NOW()"),
+   pool.query("SELECT COALESCE(SUM(amount_base_units),0)::text AS raw FROM demo_issuances"),
+   pool.query("SELECT COUNT(*)::int AS count FROM transactions")
+  ]);
+  res.json({status:"operational",mode:"demo-ledger",custody:false,networks:["Off-chain EVM-address demo ledger"],asset:"VEXA-DEMO",blockchainRequired:false,platformFee:"0",users:users.rows[0].count,demoIssuances:issuances.rows[0].count,activeDemoIssuances:active.rows[0].count,totalDemoIssued:formatUnits(volume.rows[0].raw,6),legacyRealUsdtRecords:legacy.rows[0].count,updatedAt:new Date().toISOString()});
+ }catch(e){next(e);}
 });
 app.get("/api/admin/users", requireAdmin, async (req, res, next) => {
   try { const q = await pool.query("SELECT u.id,u.wallet_address,u.created_at,u.last_seen_at,COUNT(t.id)::int AS transaction_count FROM users u LEFT JOIN transactions t ON t.user_id=u.id GROUP BY u.id ORDER BY u.created_at DESC LIMIT 200"); res.json({ users: q.rows }); }
   catch (e) { next(e); }
+});
+app.get("/api/admin/demo-issuances",requireAdmin,async(_,res,next)=>{
+ try{
+  await expireDemoIssuances();
+  const q=await pool.query("SELECT id,issuer_address,recipient_address,amount_base_units::text,duration_seconds,created_at,expires_at,status FROM demo_issuances ORDER BY created_at DESC LIMIT 300");
+  res.json({issuances:q.rows.map(x=>({...x,amount:formatUnits(x.amount_base_units,6)}))});
+ }catch(e){next(e);}
 });
 app.get("/api/admin/audit", requireAdmin, async (req, res, next) => {
   try {
@@ -204,6 +214,8 @@ app.use((err, _, res, __) => { console.error(err); res.status(500).json({ error:
 async function start() {
   if (!process.env.DATABASE_URL || !process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) throw new Error("DATABASE_URL and a JWT_SECRET of at least 32 characters are required.");
   await initialize();
-  app.listen(port, () => console.log("VexaChain API listening on " + port));
+  app.listen(port, () => console.log("VexaChain API listening on " + port + " in DEMO ledger mode"));
+  const expirySweep=setInterval(()=>expireDemoIssuances().catch(error=>console.error("Demo expiry sweep failed:",error)),60_000);
+  expirySweep.unref?.();
 }
 start().catch(e => { console.error(e); process.exit(1); });
