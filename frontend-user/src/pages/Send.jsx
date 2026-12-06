@@ -50,7 +50,7 @@ export default function Send({ account, provider, contract, session, toast, onTr
       const response = await fetch(API + "/api/transactions/confirm", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + session },
-        body: JSON.stringify({ txHash: tx.hash })
+        body: JSON.stringify({ txHash: tx.hash, to, amountBaseUnits: value.toString() })
       });
       const result = await response.json();
       if (!response.ok) {
