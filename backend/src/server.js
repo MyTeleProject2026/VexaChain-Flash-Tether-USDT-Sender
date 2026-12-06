@@ -52,6 +52,15 @@ async function initialize() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS transactions_user_created_idx ON transactions(user_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS admin_audit_logs (
+      id BIGSERIAL PRIMARY KEY,
+      action VARCHAR(80) NOT NULL,
+      actor VARCHAR(160) NOT NULL,
+      details JSONB NOT NULL DEFAULT '{}'::jsonb,
+      ip_address VARCHAR(64),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS admin_audit_created_idx ON admin_audit_logs(created_at DESC);
   `);
 }
 function issueToken(payload, expiresIn = "12h") { return jwt.sign(payload, process.env.JWT_SECRET, { expiresIn, issuer: "vexachain-api" }); }
@@ -155,6 +164,7 @@ app.post("/api/transactions/confirm", requireAuth, writeLimiter, async (req, res
     const user = await pool.query("SELECT id FROM users WHERE wallet_address=$1", [sender]);
     if (!user.rowCount) return res.status(404).json({ error: "Wallet profile not found." });
     const saved = await pool.query("INSERT INTO transactions(tx_hash,user_id,from_address,to_address,token_address,amount,block_number) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(tx_hash) DO NOTHING RETURNING tx_hash", [hash, user.rows[0].id, sender, to, TOKEN, amount, receipt.blockNumber]);
+    if (saved.rowCount) await pool.query("INSERT INTO admin_audit_logs(action,actor,details,ip_address) VALUES($1,$2,$3::jsonb,$4)", ["transaction.verified", sender, JSON.stringify({ txHash: hash, recipient: to, amount: formatUnits(amount, 6), blockNumber: receipt.blockNumber }), req.ip]);
     res.status(saved.rowCount ? 201 : 200).json({ verified: true, alreadyRecorded: !saved.rowCount, transaction: { hash, from, to, amount: formatUnits(amount, 6), blockNumber: receipt.blockNumber, explorerUrl: `https://etherscan.io/tx/${hash}` } });
   } catch (e) { next(e); }
 });
@@ -163,7 +173,11 @@ app.post("/api/admin/login", authLimiter, async (req, res) => {
   const username = process.env.ADMIN_USERNAME, hash = process.env.ADMIN_PASSWORD_HASH;
   if (!username || !hash || !process.env.JWT_SECRET) return res.status(503).json({ error: "Administrator credentials are not configured." });
   const password = req.body?.password;
-  if (req.body?.username !== username || typeof password !== "string" || !await bcrypt.compare(password, hash)) return res.status(401).json({ error: "Invalid administrator credentials." });
+  if (req.body?.username !== username || typeof password !== "string" || !await bcrypt.compare(password, hash)) {
+    await pool.query("INSERT INTO admin_audit_logs(action,actor,details,ip_address) VALUES($1,$2,$3::jsonb,$4)", ["admin.login_failed", String(req.body?.username || "unknown").slice(0, 160), JSON.stringify({ reason: "invalid_credentials" }), req.ip]);
+    return res.status(401).json({ error: "Invalid administrator credentials." });
+  }
+  await pool.query("INSERT INTO admin_audit_logs(action,actor,details,ip_address) VALUES($1,$2,$3::jsonb,$4)", ["admin.login_succeeded", username, JSON.stringify({ role: "admin" }), req.ip]);
   res.json({ token: issueToken({ sub: "admin", role: "admin" }), expiresIn: "12h" });
 });
 app.get("/api/admin/overview", requireAdmin, async (_, res, next) => {
@@ -175,6 +189,12 @@ app.get("/api/admin/overview", requireAdmin, async (_, res, next) => {
 app.get("/api/admin/users", requireAdmin, async (req, res, next) => {
   try { const q = await pool.query("SELECT u.id,u.wallet_address,u.created_at,u.last_seen_at,COUNT(t.id)::int AS transaction_count FROM users u LEFT JOIN transactions t ON t.user_id=u.id GROUP BY u.id ORDER BY u.created_at DESC LIMIT 200"); res.json({ users: q.rows }); }
   catch (e) { next(e); }
+});
+app.get("/api/admin/audit", requireAdmin, async (req, res, next) => {
+  try {
+    const q = await pool.query("SELECT id,action,actor,details,ip_address,created_at FROM admin_audit_logs ORDER BY created_at DESC LIMIT 200");
+    res.json({ events: q.rows });
+  } catch (e) { next(e); }
 });
 app.get("/api/admin/transactions", requireAdmin, async (req, res, next) => {
   try { const q = await pool.query("SELECT t.tx_hash,t.from_address,t.to_address,t.amount::text,t.block_number,t.created_at,u.wallet_address FROM transactions t JOIN users u ON u.id=t.user_id ORDER BY t.created_at DESC LIMIT 200"); res.json({ transactions: q.rows.map(x => ({ ...x, amount: formatUnits(x.amount, 6), explorerUrl: `https://etherscan.io/tx/${x.tx_hash}` })) }); }
