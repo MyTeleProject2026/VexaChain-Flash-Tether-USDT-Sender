@@ -121,7 +121,10 @@ app.post("/api/transactions/confirm", requireAuth, writeLimiter, async (req, res
     if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." });
     if (!provider) return res.status(503).json({ error: "Transaction verification is not configured. Set ETHEREUM_RPC_URL on the backend." });
     const hash = req.body?.txHash;
+    const expectedTo = validAddress(req.body?.to);
+    const expectedAmount = req.body?.amountBaseUnits;
     if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) return res.status(400).json({ error: "Valid transaction hash required." });
+    if (!expectedTo || typeof expectedAmount !== "string" || !/^[1-9][0-9]*$/.test(expectedAmount)) return res.status(400).json({ error: "Expected recipient and positive token amount are required for verification." });
     const chainId = BigInt(await provider.send("eth_chainId", []));
     if (chainId !== 1n) return res.status(503).json({ error: "The configured RPC endpoint is not connected to Ethereum Mainnet." });
     // Require two mined confirmations before writing a transfer into user history.
@@ -138,6 +141,7 @@ app.post("/api/transactions/confirm", requireAuth, writeLimiter, async (req, res
     const parsed = iface.parseLog({ topics: log.topics, data: log.data });
     const from = getAddress(parsed.args.from), to = getAddress(parsed.args.to), amount = parsed.args.value.toString();
     if (from !== sender || amount === "0") return res.status(422).json({ error: "Verified token event does not match the wallet sender or a positive transfer." });
+    if (to !== expectedTo || amount !== expectedAmount) return res.status(422).json({ error: "On-chain recipient or amount does not match the transfer details submitted for verification." });
     const user = await pool.query("SELECT id FROM users WHERE wallet_address=$1", [sender]);
     if (!user.rowCount) return res.status(404).json({ error: "Wallet profile not found." });
     const saved = await pool.query("INSERT INTO transactions(tx_hash,user_id,from_address,to_address,token_address,amount,block_number) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(tx_hash) DO NOTHING RETURNING tx_hash", [hash, user.rows[0].id, sender, to, TOKEN, amount, receipt.blockNumber]);
