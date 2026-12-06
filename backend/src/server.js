@@ -91,6 +91,8 @@ app.post("/api/auth/nonce", authLimiter, async (req, res, next) => {
   try {
     const address = validAddress(req.body?.address); if (!address) return res.status(400).json({ error: "Valid Ethereum wallet address required." });
     const nonce = randomBytes(24).toString("hex");
+    // Remove expired challenges so abandoned sign-in attempts do not accumulate indefinitely.
+    await pool.query("DELETE FROM wallet_nonces WHERE expires_at <= NOW()");
     await pool.query("INSERT INTO wallet_nonces(wallet_address,nonce,expires_at) VALUES($1,$2,NOW()+INTERVAL '10 minutes') ON CONFLICT(wallet_address) DO UPDATE SET nonce=EXCLUDED.nonce,expires_at=EXCLUDED.expires_at", [address, nonce]);
     res.json({ nonce, message: `VexaChain wallet sign-in\nWallet: ${address}\nChain: Ethereum Mainnet (1)\nNonce: ${nonce}\nPurpose: Authenticate this wallet with VexaChain. No transaction or token approval is being requested.` });
   } catch (e) { next(e); }
