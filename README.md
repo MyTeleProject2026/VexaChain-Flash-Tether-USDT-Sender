@@ -10,7 +10,7 @@ VexaChain DEMO mode creates temporary **off-chain demonstration records** for EV
 
 ## DEMO behavior
 
-Wallet connection is provided by the Reown AppKit 2.x dependency line.
+Wallet connection is provided by the Reown AppKit 1.8.24 dependency line.
 - Connect an EVM wallet using Reown AppKit / WalletConnect.
 - Authenticate wallet ownership using a one-time EIP-191 signature. The signature does not authorize a token transfer.
 - Create a VEXA-DEMO ledger record for an EVM recipient address.
