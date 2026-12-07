@@ -1,9 +1,9 @@
 {
   "asset": {
-    "name": "Vexa USD Token",
+    "name": "USDŦ",
     "symbol": "USDŦ",
     "decimals": 6,
-    "identity": "independent-custom-token"
+    "identity": "independent-custom-token-not-tether-usdt"
   },
   "networks": [
     { "key": "ethereum", "name": "Ethereum", "chainId": 1, "contractAddress": null, "status": "not-deployed" },
@@ -11,6 +11,6 @@
     { "key": "polygon", "name": "Polygon", "chainId": 137, "contractAddress": null, "status": "not-deployed" },
     { "key": "arbitrum", "name": "Arbitrum One", "chainId": 42161, "contractAddress": null, "status": "not-deployed" },
     { "key": "base", "name": "Base", "chainId": 8453, "contractAddress": null, "status": "not-deployed" },
-    { "key": "tron", "name": "TRON", "chainId": null, "contractAddress": null, "status": "separate-trc20-required" }
+    { "key": "tron", "name": "TRON", "standard": "TRC-20", "contractAddress": null, "decimals": 6, "status": "implementation-required" }
   ]
 }
