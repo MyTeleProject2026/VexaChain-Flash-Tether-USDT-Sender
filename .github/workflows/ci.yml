@@ -27,6 +27,9 @@ jobs:
           - app: backend
             path: backend
             build: node --check src/server.js
+          - app: contracts
+            path: contracts
+            build: npm run compile
     defaults:
       run:
         shell: bash
