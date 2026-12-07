@@ -43,3 +43,15 @@ Generate the JWT secret with `openssl rand -hex 32`. Never commit secrets, datab
 
 ## Local development
 Install dependencies in `backend/`, `frontend-user/`, and `frontend-administrator-panel/`. Configure backend environment variables before starting it. Set `VITE_API_BASE_URL` in both frontend build environments to the API URL.
+
+
+## Temporary demonstration registry (selected architecture)
+The registry is a separate, clearly labeled demonstration feature. It stores a recipient address, network, demonstration amount, requested visibility duration, and expiry in PostgreSQL. Records are never represented as USDT and never change a recipient's external wallet balance.
+
+Authenticated API:
+- `POST /api/registry/entries` creates a VexaChain-only demonstration record.
+- `GET /api/registry/entries` lists the authenticated user's records and marks expired records.
+- Supported network labels: Ethereum, BNB Smart Chain, TRON, Polygon, Arbitrum, and Base.
+- Supported durations: 1 hour, 6 hours, 12 hours, 24 hours, 3 days, 7 days, and 30 days.
+
+**Blockchain anchoring is not yet enabled.** A record is returned with `blockchainAnchor: not_submitted`; the API does not broadcast a transaction, claim a transaction hash, mint a token, or alter wallet balances. Actual multi-chain anchoring requires a separately audited registry contract or equivalent network-specific transaction design, verified RPC endpoints, and wallet-side signing/consent for each chain. Until those are implemented and tested, do not describe registry creation as an on-chain transaction.
