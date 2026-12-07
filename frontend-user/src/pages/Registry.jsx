@@ -64,7 +64,7 @@ export default function Registry({ account, session, toast }) {
       toast("Enter the recipient wallet address.", "error");
       return;
     }
-    if (!demoAmount || !/^(?:0*[1-9]\d{0,11})(?:\.\d{1,6})?$/.test(demoAmount)) {
+    if (!demoAmount || !/^(?=.*[1-9])\d{1,12}(?:\.\d{1,6})?$/.test(demoAmount)) {
       toast("Enter a positive demo amount with up to six decimal places.", "error");
       return;
     }
