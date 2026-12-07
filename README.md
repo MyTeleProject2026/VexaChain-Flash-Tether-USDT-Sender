@@ -64,3 +64,9 @@ The EVM contract source is in `contracts/src/VexaDemoRegistry.sol`. It stores a 
 The contract has no ERC-20 interface and no token transfer, mint, approval, custody, or burn functions. Expiry is a logical status: the on-chain record remains permanent and visible on the chain after its expiry time. It is not deleted or hidden from block explorers.
 
 The source is not yet deployed or independently audited. A separate deployment and verification is required on each EVM network (Ethereum, BNB Smart Chain, Polygon, Arbitrum, and Base). TRON requires a separate TVM-compatible deployment and wallet/RPC integration. Do not enable frontend transaction submission until each deployment address, chain ID, verified source, and transaction flow have been checked.
+
+
+## Vexa USD Token (USDŦ) — EVM source
+A separate custom fixed-supply ERC-20 source is available at `contracts/src/VexaUSDToken.sol`. It uses the distinct name `Vexa USD Token`, symbol `USDŦ`, and six decimals. The constructor assigns the chosen initial supply to a treasury; there is no post-deployment mint, burn, freeze, blacklist, or upgrade function. Holders can transfer this custom asset and pay native network gas. It is not official Tether USDT and has no guaranteed peg, redemption, or exchange acceptance.
+
+EVM deployment targets are recorded in `contracts/networks.json`. All addresses remain null and all networks remain disabled until a deployment is signed, verified on its explorer, and tested. TRON requires a separate TRC-20 contract. Wallet recognition is wallet-specific; exchanges must explicitly support the exact USDŦ contract and network before deposits are attempted.
