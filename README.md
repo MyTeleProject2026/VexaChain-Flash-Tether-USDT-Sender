@@ -55,3 +55,12 @@ Authenticated API:
 - Supported durations: 1 hour, 6 hours, 12 hours, 24 hours, 3 days, 7 days, and 30 days.
 
 **Blockchain anchoring is not yet enabled.** A record is returned with `blockchainAnchor: not_submitted`; the API does not broadcast a transaction, claim a transaction hash, mint a token, or alter wallet balances. Actual multi-chain anchoring requires a separately audited registry contract or equivalent network-specific transaction design, verified RPC endpoints, and wallet-side signing/consent for each chain. Until those are implemented and tested, do not describe registry creation as an on-chain transaction.
+
+
+### EVM demonstration registry contract (source only)
+
+The EVM contract source is in `contracts/src/VexaDemoRegistry.sol`. It stores a public record containing the creator, recipient address, arbitrary six-decimal demonstration quantity, creation time, and expiry time. It emits a `DemoRecordCreated` event containing the EVM chain ID. The amount is demonstration metadata only.
+
+The contract has no ERC-20 interface and no token transfer, mint, approval, custody, or burn functions. Expiry is a logical status: the on-chain record remains permanent and visible on the chain after its expiry time. It is not deleted or hidden from block explorers.
+
+The source is not yet deployed or independently audited. A separate deployment and verification is required on each EVM network (Ethereum, BNB Smart Chain, Polygon, Arbitrum, and Base). TRON requires a separate TVM-compatible deployment and wallet/RPC integration. Do not enable frontend transaction submission until each deployment address, chain ID, verified source, and transaction flow have been checked.
