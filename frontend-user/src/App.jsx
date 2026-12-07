@@ -9,6 +9,7 @@ import {
 } from "@reown/appkit/react";
 import Dashboard from "./pages/Dashboard.jsx";
 import Send from "./pages/Send.jsx";
+import Registry from "./pages/Registry.jsx";
 import Activity from "./pages/Activity.jsx";
 import Settings from "./pages/Settings.jsx";
 import Toast from "./components/Toast.jsx";
@@ -179,7 +180,9 @@ function WalletApp() {
           ? <Send account={account} provider={provider} contract={contract} session={session} toast={toast} onTransferComplete={refreshBalance} />
           : page === "activity"
             ? <Activity account={account} session={session} />
-            : <Settings />}
+            : page === "registry"
+              ? <Registry account={account} session={session} toast={toast} />
+              : <Settings />}
     </AppLayout>
     <Toast notice={notice} onClose={close} />
   </>;
