@@ -52,6 +52,21 @@ async function initialize() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS transactions_user_created_idx ON transactions(user_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS registry_entries (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id BIGINT NOT NULL REFERENCES users(id),
+      network VARCHAR(32) NOT NULL,
+      recipient_address VARCHAR(128) NOT NULL,
+      demo_amount NUMERIC(36,6) NOT NULL CHECK (demo_amount > 0),
+      duration_seconds INTEGER NOT NULL CHECK (duration_seconds IN (3600,21600,43200,86400,259200,604800,2592000)),
+      status VARCHAR(32) NOT NULL DEFAULT 'awaiting_anchor' CHECK (status IN ('awaiting_anchor','anchored','expired','failed')),
+      anchor_tx_hash VARCHAR(128),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      expires_at TIMESTAMPTZ NOT NULL,
+      CHECK (expires_at > created_at)
+    );
+    CREATE INDEX IF NOT EXISTS registry_entries_user_created_idx ON registry_entries(user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS registry_entries_expiry_idx ON registry_entries(expires_at);
     CREATE TABLE IF NOT EXISTS admin_audit_logs (
       id BIGSERIAL PRIMARY KEY,
       action VARCHAR(80) NOT NULL,
@@ -166,6 +181,50 @@ app.post("/api/transactions/confirm", requireAuth, writeLimiter, async (req, res
     const saved = await pool.query("INSERT INTO transactions(tx_hash,user_id,from_address,to_address,token_address,amount,block_number) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(tx_hash) DO NOTHING RETURNING tx_hash", [hash, user.rows[0].id, sender, to, TOKEN, amount, receipt.blockNumber]);
     if (saved.rowCount) await pool.query("INSERT INTO admin_audit_logs(action,actor,details,ip_address) VALUES($1,$2,$3::jsonb,$4)", ["transaction.verified", sender, JSON.stringify({ txHash: hash, recipient: to, amount: formatUnits(amount, 6), blockNumber: receipt.blockNumber }), req.ip]);
     res.status(saved.rowCount ? 201 : 200).json({ verified: true, alreadyRecorded: !saved.rowCount, transaction: { hash, from, to, amount: formatUnits(amount, 6), blockNumber: receipt.blockNumber, explorerUrl: `https://etherscan.io/tx/${hash}` } });
+  } catch (e) { next(e); }
+});
+
+
+// Temporary demonstration registry. These entries are VexaChain records only;
+// they are not USDT, do not alter any wallet token balance, and are not marked
+// blockchain-anchored until a separately verified network anchor is implemented.
+const REGISTRY_NETWORKS = new Set(["ethereum","bsc","tron","polygon","arbitrum","base"]);
+const REGISTRY_DURATIONS = new Set([3600,21600,43200,86400,259200,604800,2592000]);
+function validRegistryRecipient(network, value) {
+  if (typeof value !== "string" || value.length > 128) return false;
+  if (network === "tron") return /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(value);
+  return /^0x[0-9a-fA-F]{40}$/.test(value);
+}
+app.post("/api/registry/entries", requireAuth, writeLimiter, async (req, res, next) => {
+  try {
+    if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." });
+    const network = String(req.body?.network || "").toLowerCase();
+    const recipient = req.body?.recipientAddress;
+    const amount = req.body?.demoAmount;
+    const duration = Number(req.body?.durationSeconds);
+    if (!REGISTRY_NETWORKS.has(network)) return res.status(400).json({ error: "Choose a supported demonstration network." });
+    if (!validRegistryRecipient(network, recipient)) return res.status(400).json({ error: "Recipient address format does not match the selected network." });
+    if (typeof amount !== "string" || !/^(?:0*[1-9]\d{0,11})(?:\.\d{1,6})?$/.test(amount)) return res.status(400).json({ error: "Enter a positive demonstration amount with up to six decimal places." });
+    if (!REGISTRY_DURATIONS.has(duration)) return res.status(400).json({ error: "Choose a supported visibility duration." });
+    const saved = await pool.query(
+      "INSERT INTO registry_entries(user_id,network,recipient_address,demo_amount,duration_seconds,expires_at) VALUES($1,$2,$3,$4,$5,NOW()+($5 * INTERVAL '1 second')) RETURNING id,network,recipient_address,demo_amount::text,duration_seconds,status,created_at,expires_at",
+      [req.identity.sub, network, recipient, amount, duration]
+    );
+    res.status(201).json({
+      entry: { ...saved.rows[0], amountType: "DEMONSTRATION ONLY — NOT USDT", blockchainAnchor: "not_submitted", walletBalanceEffect: "none" },
+      notice: "A temporary VexaChain demonstration record was created. No blockchain transaction was submitted and no external wallet balance was changed."
+    });
+  } catch (e) { next(e); }
+});
+app.get("/api/registry/entries", requireAuth, async (req, res, next) => {
+  try {
+    if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." });
+    await pool.query("UPDATE registry_entries SET status='expired' WHERE user_id=$1 AND expires_at<=NOW() AND status IN ('awaiting_anchor','anchored')", [req.identity.sub]);
+    const q = await pool.query(
+      "SELECT id,network,recipient_address,demo_amount::text,duration_seconds,status,created_at,expires_at,anchor_tx_hash FROM registry_entries WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100",
+      [req.identity.sub]
+    );
+    res.json({ entries: q.rows.map(entry => ({ ...entry, amountType: "DEMONSTRATION ONLY — NOT USDT", blockchainAnchor: entry.anchor_tx_hash ? "recorded" : "not_submitted", walletBalanceEffect: "none" })) });
   } catch (e) { next(e); }
 });
 
