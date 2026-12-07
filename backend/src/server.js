@@ -204,7 +204,7 @@ app.post("/api/registry/entries", requireAuth, writeLimiter, async (req, res, ne
     const duration = Number(req.body?.durationSeconds);
     if (!REGISTRY_NETWORKS.has(network)) return res.status(400).json({ error: "Choose a supported demonstration network." });
     if (!validRegistryRecipient(network, recipient)) return res.status(400).json({ error: "Recipient address format does not match the selected network." });
-    if (typeof amount !== "string" || !/^(?:0*[1-9]\d{0,11})(?:\.\d{1,6})?$/.test(amount)) return res.status(400).json({ error: "Enter a positive demonstration amount with up to six decimal places." });
+    if (typeof amount !== "string" || !/^(?=.*[1-9])\d{1,12}(?:\.\d{1,6})?$/.test(amount)) return res.status(400).json({ error: "Enter a positive demonstration amount with up to six decimal places." });
     if (!REGISTRY_DURATIONS.has(duration)) return res.status(400).json({ error: "Choose a supported visibility duration." });
     const saved = await pool.query(
       "INSERT INTO registry_entries(user_id,network,recipient_address,demo_amount,duration_seconds,expires_at) VALUES($1,$2,$3,$4,$5,NOW()+($5 * INTERVAL '1 second')) RETURNING id,network,recipient_address,demo_amount::text,duration_seconds,status,created_at,expires_at",
