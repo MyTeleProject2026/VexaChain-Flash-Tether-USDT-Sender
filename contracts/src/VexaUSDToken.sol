@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-/// @title Vexa USD Token
-/// @notice A distinct, fixed-supply ERC-20 asset. It is not Tether USDt (USDT).
+/// @title USDŦ
+/// @notice An independent fixed-supply custom token; not Tether USDt (USDT).
 /// @dev The deployer chooses the initial supply and treasury at deployment.
 ///      No post-deployment mint, burn, freeze, blacklist, or admin controls.
 contract VexaUSDToken {
-    string public constant name = "Vexa USD Token";
+    string public constant name = unicode"USDŦ";
     string public constant symbol = unicode"USDŦ";
     uint8 public constant decimals = 6;
 
