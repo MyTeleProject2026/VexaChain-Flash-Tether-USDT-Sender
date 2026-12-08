@@ -29,7 +29,7 @@ jobs:
             build: node --check src/server.js
           - app: contracts
             path: contracts
-            build: npm run compile
+            build: npm run verify
     defaults:
       run:
         shell: bash
