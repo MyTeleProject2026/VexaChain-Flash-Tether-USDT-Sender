@@ -226,10 +226,11 @@ app.post("/api/registry/entries/:id/confirm-anchor", requireAuth, writeLimiter, 
     const rpcUrl = process.env.ETHEREUM_MAINNET_RPC_URL;
     const registryAddress = process.env.VEXACHAIN_REGISTRY_CONTRACT_ADDRESS;
     if (!rpcUrl || !registryAddress) return res.status(503).json({ error: "Verified Ethereum Mainnet registry configuration is incomplete." });
-    const txHash = req.body?.transactionHash;
-    if (typeof txHash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(txHash)) {
+    const suppliedTxHash = req.body?.transactionHash;
+    if (typeof suppliedTxHash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(suppliedTxHash)) {
       return res.status(400).json({ error: "A valid Ethereum transaction hash is required." });
     }
+    const txHash = suppliedTxHash.toLowerCase();
     const row = await pool.query(
       "SELECT id,network,recipient_address,demo_amount::text,duration_seconds,status,commitment_version,commitment_hash,salt_ciphertext,salt_iv,salt_tag,anchor_tx_hash FROM registry_entries WHERE id=$1 AND user_id=$2",
       [req.params.id, req.identity.sub]
@@ -237,7 +238,7 @@ app.post("/api/registry/entries/:id/confirm-anchor", requireAuth, writeLimiter, 
     if (!row.rowCount) return res.status(404).json({ error: "Demonstration record not found." });
     const entry = row.rows[0];
     if (entry.anchor_tx_hash === txHash && ["anchored", "expired"].includes(entry.status)) {
-      return res.json({ status: "anchored", transactionHash: txHash, idempotent: true, walletBalanceEffect: "none" });
+      return res.json({ status: entry.status, transactionHash: txHash, idempotent: true, blockchainAnchor: "verified", walletBalanceEffect: "none" });
     }
     if (entry.status !== "awaiting_anchor" || entry.anchor_tx_hash) {
       return res.status(409).json({ error: "This record is not awaiting an anchor transaction." });
