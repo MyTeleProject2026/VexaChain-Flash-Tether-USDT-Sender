@@ -45,6 +45,8 @@ node -e "const b=require('bcryptjs'); console.log(b.hashSync(process.argv[1], 12
 Generate the JWT secret with `openssl rand -hex 32`. Never commit secrets, database URLs, RPC keys, private keys, or seed phrases.
 
 ## Contract status
-`VexaDemoRegistry.sol` stores public demonstration metadata on an EVM chain and emits a record-created event. It has no ERC-20 interface and no token transfer, mint, approval, custody, or burn functions. Expiry is a logical status; on-chain records remain permanent and visible on block explorers.
+`VexaDemoRegistry.sol` stores public demonstration metadata on the EVM chain where it is deployed. Each record includes a recipient network label, recipient address string, arbitrary six-decimal demo quantity, and logical expiry. This lets one EVM registry record refer to an Ethereum, BNB Smart Chain, TRON, Polygon, Arbitrum, or Base recipient address without pretending to transfer assets on that recipient network.
 
-The contract source is not deployed or independently audited. The current user application does not call it. Do not describe an off-chain record as blockchain-anchored or as an external wallet balance.
+The contract has no ERC-20 interface and no token transfer, mint, approval, custody, or burn functions. Expiry is logical only; the permanent record remains public on its anchor chain and block explorers. The recipient wallet balance is not changed.
+
+The contract source is not deployed or independently audited. The current user application still creates off-chain Neon records only and does not call the contract. Before enabling an on-chain anchor, deploy and independently review this metadata-only contract, verify the deployed bytecode and address, then implement and test receipt verification against that exact deployment. Never label an off-chain record as blockchain-anchored or as an external wallet balance.
