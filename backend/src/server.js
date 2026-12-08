@@ -7,7 +7,9 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { randomBytes } from "node:crypto";
 import { getAddress, verifyMessage, isHexString } from "ethers";
-import { createRecordCommitment, encryptRecordSalt, loadRecordEncryptionKey } from "./record-commitment.js";
+import { createRecordCommitment, encryptRecordSalt, loadRecordEncryptionKey, decryptRecordSalt } from "./record-commitment.js";
+import { Contract, JsonRpcProvider } from "ethers";
+import { REGISTRY_ABI, verifyRegistryAnchor } from "./registry-receipt.js";
 
 const { Pool } = pg;
 const app = express();
@@ -62,6 +64,7 @@ async function initialize() {
     ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS salt_ciphertext TEXT;
     ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS salt_iv VARCHAR(24);
     ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS salt_tag VARCHAR(32);\n    CREATE INDEX IF NOT EXISTS registry_entries_user_created_idx ON registry_entries(user_id, created_at DESC);
+    CREATE UNIQUE INDEX IF NOT EXISTS registry_entries_anchor_tx_hash_unique ON registry_entries(anchor_tx_hash) WHERE anchor_tx_hash IS NOT NULL;
     CREATE INDEX IF NOT EXISTS registry_entries_expiry_idx ON registry_entries(expires_at);
     CREATE TABLE IF NOT EXISTS admin_audit_logs (
       id BIGSERIAL PRIMARY KEY,
@@ -208,6 +211,82 @@ app.post("/api/registry/entries", requireAuth, writeLimiter, async (req, res, ne
     res.status(201).json({
       entry: { ...saved.rows[0], amountType: "DEMONSTRATION ONLY — NOT USDT", blockchainAnchor: "not_submitted", commitmentStatus: commitment ? "prepared_not_submitted" : "disabled", walletBalanceEffect: "none" },
       notice: "A temporary VexaChain demonstration record was created. No blockchain transaction was submitted and no external wallet balance was changed."
+    });
+  } catch (e) { next(e); }
+});
+
+
+app.post("/api/registry/entries/:id/confirm-anchor", requireAuth, writeLimiter, async (req, res, next) => {
+  try {
+    if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." });
+    if (process.env.VEXACHAIN_ANCHOR_VERIFICATION_ENABLED !== "true") {
+      return res.status(503).json({ error: "On-chain anchor verification is not enabled." });
+    }
+    const rpcUrl = process.env.ETHEREUM_MAINNET_RPC_URL;
+    const registryAddress = process.env.VEXACHAIN_REGISTRY_CONTRACT_ADDRESS;
+    if (!rpcUrl || !registryAddress) return res.status(503).json({ error: "Verified Ethereum Mainnet registry configuration is incomplete." });
+    const txHash = req.body?.transactionHash;
+    if (typeof txHash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(txHash)) {
+      return res.status(400).json({ error: "A valid Ethereum transaction hash is required." });
+    }
+    const row = await pool.query(
+      "SELECT id,network,recipient_address,demo_amount::text,duration_seconds,status,commitment_version,commitment_hash,salt_ciphertext,salt_iv,salt_tag,anchor_tx_hash FROM registry_entries WHERE id=$1 AND user_id=$2",
+      [req.params.id, req.identity.sub]
+    );
+    if (!row.rowCount) return res.status(404).json({ error: "Demonstration record not found." });
+    const entry = row.rows[0];
+    if (entry.anchor_tx_hash === txHash && entry.status === "anchored") {
+      return res.json({ status: "anchored", transactionHash: txHash, idempotent: true, walletBalanceEffect: "none" });
+    }
+    if (entry.status !== "awaiting_anchor" || entry.anchor_tx_hash) {
+      return res.status(409).json({ error: "This record is not awaiting an anchor transaction." });
+    }
+    if (entry.commitment_version !== "VexaChainDemoRecord:v1" || !entry.commitment_hash || !entry.salt_ciphertext || !entry.salt_iv || !entry.salt_tag) {
+      return res.status(409).json({ error: "This record has no prepared private commitment." });
+    }
+    const salt = decryptRecordSalt({
+      ciphertext: entry.salt_ciphertext,
+      iv: entry.salt_iv,
+      tag: entry.salt_tag
+    });
+    const recomputed = createRecordCommitment({
+      creatorAddress: req.identity.wallet,
+      network: entry.network,
+      recipientAddress: entry.recipient_address,
+      demoAmount: entry.demo_amount,
+      durationSeconds: entry.duration_seconds,
+      salt
+    });
+    if (recomputed.recordHash.toLowerCase() !== entry.commitment_hash.toLowerCase()) {
+      return res.status(409).json({ error: "Stored private record does not match its commitment." });
+    }
+    const provider = new JsonRpcProvider(rpcUrl, 1, { staticNetwork: true });
+    const registry = new Contract(getAddress(registryAddress), REGISTRY_ABI, provider);
+    const verified = await verifyRegistryAnchor({
+      provider,
+      contractAddress: registryAddress,
+      expectedCreator: req.identity.wallet,
+      expectedRecordHash: entry.commitment_hash,
+      expectedDurationSeconds: entry.duration_seconds,
+      transactionHash: txHash,
+      readAnchor: hash => registry.getAnchor(hash)
+    });
+    const updated = await pool.query(
+      "UPDATE registry_entries SET status=CASE WHEN to_timestamp($3)<=NOW() THEN 'expired' ELSE 'anchored' END,anchor_tx_hash=$2,created_at=to_timestamp($4),expires_at=to_timestamp($3) WHERE id=$1 AND user_id=$5 AND status='awaiting_anchor' AND anchor_tx_hash IS NULL RETURNING id,status,created_at,expires_at,anchor_tx_hash",
+      [entry.id, txHash, verified.expiresAt, verified.createdAt, req.identity.sub]
+    );
+    if (!updated.rowCount) return res.status(409).json({ error: "Record changed while anchor verification was running. Refresh its status." });
+    await pool.query(
+      "INSERT INTO admin_audit_logs(action,actor,details,ip_address) VALUES($1,$2,$3::jsonb,$4)",
+      ["registry.anchor_verified", req.identity.wallet, JSON.stringify({ id: entry.id, transactionHash: txHash, blockNumber: verified.blockNumber, confirmations: verified.confirmations }), req.ip]
+    );
+    res.json({
+      entry: updated.rows[0],
+      blockchainAnchor: "verified",
+      blockNumber: verified.blockNumber,
+      confirmations: verified.confirmations,
+      walletBalanceEffect: "none",
+      notice: "The registry anchor was verified on Ethereum Mainnet. This is a demonstration-record commitment, not a token transfer or wallet balance."
     });
   } catch (e) { next(e); }
 });
