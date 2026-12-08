@@ -305,8 +305,8 @@ app.get("/api/registry/entries", requireAuth, async (req, res, next) => {
     res.json({ entries: q.rows.map(entry => ({
       ...entry,
       amountType: "DEMONSTRATION ONLY — NOT USDT",
-      blockchainAnchor: "not_submitted",
-      commitmentStatus: entry.commitment_hash ? "prepared_not_submitted" : "disabled",
+      blockchainAnchor: entry.status === "anchored" || entry.status === "expired" && entry.anchor_tx_hash ? "verified" : "not_submitted",
+      commitmentStatus: entry.anchor_tx_hash ? "verified" : entry.commitment_hash ? "prepared_not_submitted" : "disabled",
       walletBalanceEffect: "none"
     })) });
   } catch (e) { next(e); }
@@ -367,7 +367,7 @@ app.get("/api/admin/registry", requireAdmin, async (_, res, next) => {
   try {
     await pool.query("UPDATE registry_entries SET status='expired' WHERE expires_at<=NOW() AND status IN ('awaiting_anchor','anchored')");
     const q = await pool.query(
-      "SELECT r.id,r.network,r.recipient_address,r.demo_amount::text,r.duration_seconds,r.status,r.created_at,r.expires_at,u.wallet_address AS creator_wallet FROM registry_entries r JOIN users u ON u.id=r.user_id ORDER BY r.created_at DESC LIMIT 500"
+      "SELECT r.id,r.network,r.recipient_address,r.demo_amount::text,r.duration_seconds,r.status,r.created_at,r.expires_at,r.commitment_version,r.commitment_hash,r.anchor_tx_hash,u.wallet_address AS creator_wallet FROM registry_entries r JOIN users u ON u.id=r.user_id ORDER BY r.created_at DESC LIMIT 500"
     );
     res.json({ entries: q.rows });
   } catch (e) { next(e); }
