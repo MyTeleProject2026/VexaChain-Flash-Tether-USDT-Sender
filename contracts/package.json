@@ -1,9 +1,9 @@
 {
-  "name": "vexachain-demo-registry-contracts",
+  "name": "vexachain-temporary-registry-contracts",
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "compile": "rm -rf build && solcjs --bin --abi --optimize --optimize-runs 200 src/VexaDemoRegistry.sol src/VexaUSDToken.sol -o build"
+    "compile": "rm -rf build && solcjs --bin --abi --optimize --optimize-runs 200 src/VexaDemoRegistry.sol -o build"
   },
   "devDependencies": {
     "solc": "0.8.30"
