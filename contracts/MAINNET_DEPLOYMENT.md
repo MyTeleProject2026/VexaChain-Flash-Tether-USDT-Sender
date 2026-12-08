@@ -1,12 +1,41 @@
 # Ethereum Mainnet deployment runbook
 
-## Scope and warning
+## Scope and privacy model
 
-This runbook deploys **VexaDemoRegistry**, a metadata-only registry, to Ethereum Mainnet (chain ID 1). It is not a token contract and cannot mint, transfer, approve, hold, or credit USDT or any other ERC-20 asset.
+This runbook covers `VexaDemoRegistry`, a privacy-preserving commitment registry for VexaChain demonstration records. It is intended for Ethereum Mainnet (chain ID 1) only. It is not a token contract and cannot mint, transfer, approve, hold, or credit USDT or any other ERC-20 asset.
 
-The contract stores the recipient network label, recipient address string, demonstration quantity, creator address, creation time, and expiry time in public Ethereum state and emits them in a public event. **These details are permanently public and cannot be erased after deployment.** Expiry is a logical flag only; it does not delete the record. Do not deploy with real recipient information or sensitive amounts unless the user has explicitly accepted permanent public disclosure.
+The contract stores only:
+- a `bytes32` salted record commitment;
+- the creator wallet address;
+- creation and logical expiry timestamps.
 
-The contract is not independently audited. Passing CI is not a security audit. Mainnet deployment is irreversible in practice and consumes real ETH. Do not deploy until the source has received an independent security review and the public-data implications have been accepted.
+It does **not** store recipient network, recipient address, demonstration quantity, or the record's private salt. Those details remain in Neon. The commitment is still permanently public and linkable to its creator; do not put personal or sensitive information directly in the hash input without a high-entropy random salt.
+
+Expiry is logical only. The on-chain commitment and event remain permanently visible after expiry. This is an anchor, not deletion, token issuance, payment, deposit, proof of funds, or a change to any external wallet balance.
+
+The contract is not independently audited. Passing CI is not a security audit. Mainnet deployment is irreversible in practice and consumes real ETH. Do not deploy until source review, build verification, privacy review, and explicit wallet-owner approval are complete.
+
+## Commitment format
+
+The application must generate a cryptographically random 32-byte salt for each record and store it only in Neon, alongside the record. Never publish the salt in an event, transaction input, frontend URL, log, or public API.
+
+For version `VexaChainDemoRecord:v1`, compute the commitment off-chain as:
+
+```text
+recordHash = keccak256(abi.encode(
+  keccak256(toUtf8Bytes("VexaChainDemoRecord:v1")),
+  creatorAddress,
+  recipientNetwork,
+  recipientAddress,
+  demoAmountMicrounits,
+  durationSeconds,
+  salt
+))
+```
+
+Use the same canonical values that are stored in Neon. `demoAmountMicrounits` is an integer representing the demonstration quantity at six decimal places; it is not a token amount. The salt must be generated with a cryptographically secure random number generator (32 bytes). Keep the salt in Neon so an authorized user can later prove that a private record matches its on-chain commitment. A hash is not encryption: revealing the salt and preimage reveals the record details.
+
+The contract validates only that the hash is nonzero and that the duration is supported. It cannot validate the private preimage because that data is intentionally not submitted to Ethereum.
 
 ## Exact source and build
 
@@ -20,43 +49,44 @@ The contract is not independently audited. Passing CI is not a security audit. M
 - Target network: Ethereum Mainnet only
 - Chain ID: `1`
 
-The CI workflow compiles the source with the pinned `solc@0.8.30` package and checks that the ABI contains the expected registry methods and no ERC-20/token-transfer methods. Re-run `npm ci && npm run verify` from `contracts/` before deployment.
+Run `npm ci && npm run verify` from `contracts/` before considering deployment. CI verifies compilation, expected methods, supported durations, and the absence of ERC-20 methods or recipient-detail storage/accessors. CI is not an audit.
 
-## Deploy using your own wallet
+## Deploy using your own wallet — NOT YET AUTHORIZED
 
-1. Open the official Remix URL: https://app.remix.live/ . Check the browser address bar carefully; the official Remix documentation identifies `app.remix.live` as the stable URL.
-2. Create `VexaDemoRegistry.sol` in Remix and copy the complete contents of the repository source file into it. Do not use a third-party copy.
-3. In Solidity Compiler, select version `0.8.30`, enable optimization, and set runs to `200`. Compile `VexaDemoRegistry.sol`; resolve any warning or error before proceeding.
-4. Open Deploy & Run. Select the browser-wallet environment (Browser Extension / Injected Provider, depending on the Remix version).
-5. In your wallet, independently confirm the network is **Ethereum Mainnet** and chain ID is **1**. Confirm the connected account is the intended deployer account.
-6. Select `VexaDemoRegistry`. It has no constructor arguments. Leave transaction value at `0`.
-7. Review the deployment gas estimate and fee in your wallet. Only proceed if you understand and accept the ETH cost. Click Deploy and personally approve the transaction in your wallet.
-8. Wait for the transaction to be mined. Save the contract address, transaction hash, deployer address, and block number. Do not share your seed phrase or private key with anyone.
+1. Do not deploy until the final verification checklist below is complete and you explicitly authorize a deployment.
+2. When authorized, open the official Remix URL: https://app.remix.live/ . Check the browser address bar carefully.
+3. Copy the exact repository source into Remix.
+4. Select Solidity `0.8.30`, enable optimization, and set runs to `200`. Compile and resolve all errors and warnings.
+5. Select Browser Extension / Injected Provider in Deploy & Run.
+6. Independently confirm Ethereum Mainnet and chain ID `1`, and confirm the intended deployer account.
+7. Select `VexaDemoRegistry`; it has no constructor arguments. Set transaction value to `0`.
+8. Review the gas estimate and fee. Only the wallet owner may approve and broadcast the deployment transaction. Never share a seed phrase or private key.
 
-Remix documents browser-wallet deployment and requires the wallet to approve the transaction before it is broadcast: https://remix-ide.readthedocs.io/en/latest/run.html
+Official Remix deployment documentation: https://remix-ide.readthedocs.io/en/latest/run.html
 
 ## Verify the deployed source
 
-1. In Remix, enable the contract verification option during deployment if configured, or use the Contract Verification plugin after deployment.
-2. Verify against the exact source and matching compiler version, optimizer settings, EVM settings, and constructor arguments (none).
-3. Check the verification result on Sourcify and Etherscan. Etherscan verification requires an API key configured in Remix.
-4. Open the deployed address on Etherscan and confirm chain ID/network, verified source, creator address, and deployment transaction.
-5. Read `nextRecordId()` from the deployed contract. It should initially be `1`.
-6. Do not create a production record until the deployed address and verified bytecode have been reviewed.
+After a separately authorized deployment:
+1. Verify against the exact source, compiler version, optimizer settings, EVM settings, and constructor arguments (none).
+2. Check verification on Sourcify and Etherscan.
+3. Confirm the deployed address, chain ID, deployment transaction, and verified bytecode.
+4. Exercise read-only calls for known test commitments only after a reviewed test plan is approved.
+5. Save the verified contract address, transaction hash, block number, and verification URLs in the deployment record.
 
-Remix verification requirements: https://remix-ide.readthedocs.io/en/latest/contract_verification.html
+Remix verification documentation: https://remix-ide.readthedocs.io/en/latest/contract_verification.html
 
-## Post-deployment integration gate
+## Application integration gate
 
-The current VexaChain frontend and backend do **not** call this contract. Deployment alone will not anchor existing Neon records or alter the app. A separate integration change is required to:
+The current application stores recipient details and demonstration quantities in Neon and does not submit an Ethereum anchor transaction. This contract change does not itself enable on-chain anchoring.
 
-- configure the verified Mainnet contract address as a backend setting;
-- submit metadata transactions only after explicit user wallet approval;
-- wait for the configured confirmation depth;
-- verify receipt status, emitting contract address, event signature, creator, record ID, and event payload;
-- persist the transaction hash and block number in Neon;
-- distinguish pending, confirmed, failed, and expired registry records;
-- display the contract address and Etherscan link to the user and administrator;
-- never represent the record as a token balance, USDT deposit, or external-wallet asset.
+A separate integration change is required after deployment and verification:
+- configure the verified Mainnet contract address and chain ID in backend configuration;
+- generate a unique cryptographically random 32-byte salt per record and persist it only in Neon;
+- compute the documented versioned commitment from canonical Neon values;
+- request explicit user wallet approval for each `anchorRecord` transaction;
+- wait for confirmations and verify receipt status, contract address, event signature, record hash, creator, and expiry;
+- persist transaction hash and block number in Neon only after successful receipt verification;
+- represent pending, confirmed, failed, and expired states accurately;
+- never display the commitment as a token balance, USDT deposit, proof of funds, or external-wallet asset.
 
-No private key, seed phrase, or wallet secret belongs in GitHub, Render environment variables, application source, or chat. Use a wallet that you control to approve the deployment and subsequent transactions.
+Do not put private keys, seed phrases, salts, database URLs, or RPC secrets in GitHub or frontend bundles. No deployment has been performed by this change.
