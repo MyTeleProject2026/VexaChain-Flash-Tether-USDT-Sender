@@ -79,6 +79,23 @@ async function initialize() {
   `);
 }
 
+async function reconcileExpiredRecords() {
+  const result = await pool.query(
+    "WITH expired AS (
+      UPDATE registry_entries
+      SET status = 'expired'
+      WHERE expires_at <= NOW() AND status IN ('awaiting_anchor', 'anchored')
+      RETURNING id, user_id, network, expires_at, anchor_tx_hash
+    ), audited AS (
+      INSERT INTO admin_audit_logs(action, actor, details)
+      SELECT 'registry.expired', 'system:expiry-reconciler',
+        jsonb_build_object('entryId', id, 'userId', user_id, 'network', network,
+          'expiredAt', expires_at, 'anchorVerified', anchor_tx_hash IS NOT NULL)
+      FROM expired RETURNING id
+    ) SELECT COUNT(*)::int AS count FROM expired"
+  );
+  return result.rows[0]?.count ?? 0;
+}
 function issueToken(payload, expiresIn = "12h") {
   return jwt.sign(payload, process.env.JWT_SECRET, { expiresIn, issuer: "vexachain-api" });
 }
@@ -296,10 +313,7 @@ app.post("/api/registry/entries/:id/confirm-anchor", requireAuth, writeLimiter, 
 app.get("/api/registry/entries", requireAuth, async (req, res, next) => {
   try {
     if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." });
-    await pool.query(
-      "UPDATE registry_entries SET status='expired' WHERE user_id=$1 AND expires_at<=NOW() AND status IN ('awaiting_anchor','anchored')",
-      [req.identity.sub]
-    );
+    await reconcileExpiredRecords();
     const q = await pool.query(
       "SELECT id,network,recipient_address,demo_amount::text,duration_seconds,status,created_at,expires_at,commitment_version,commitment_hash,anchor_tx_hash FROM registry_entries WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100",
       [req.identity.sub]
@@ -367,7 +381,7 @@ app.get("/api/admin/users", requireAdmin, async (_, res, next) => {
 
 app.get("/api/admin/registry", requireAdmin, async (_, res, next) => {
   try {
-    await pool.query("UPDATE registry_entries SET status='expired' WHERE expires_at<=NOW() AND status IN ('awaiting_anchor','anchored')");
+    await reconcileExpiredRecords();
     const q = await pool.query(
       "SELECT r.id,r.network,r.recipient_address,r.demo_amount::text,r.duration_seconds,r.status,r.created_at,r.expires_at,r.commitment_version,r.commitment_hash,r.anchor_tx_hash,u.wallet_address AS creator_wallet FROM registry_entries r JOIN users u ON u.id=r.user_id ORDER BY r.created_at DESC LIMIT 500"
     );
@@ -392,6 +406,11 @@ async function start() {
     throw new Error("DATABASE_URL and a JWT_SECRET of at least 32 characters are required.");
   }
   await initialize();
+  await reconcileExpiredRecords();
+  const expiryTimer = setInterval(() => {
+    reconcileExpiredRecords().catch(error => console.error("Registry expiry reconciliation failed:", error));
+  }, 60_000);
+  expiryTimer.unref();
   app.listen(port, () => console.log("VexaChain temporary registry API listening on " + port));
 }
 start().catch(e => { console.error(e); process.exit(1); });
