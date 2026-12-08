@@ -73,7 +73,7 @@ export async function verifyRegistryAnchor({
   const expiresAt = BigInt(anchor.expiresAt);
   if (getAddress(anchor.creator) !== creator) throw new Error("On-chain anchor creator does not match.");
   if (BigInt(event.args.createdAt) !== createdAt || BigInt(event.args.expiresAt) !== expiresAt) {
-    throw new Error("Anchor event does not match the registry's stored anchor.");
+    throw new Error("Anchor event timestamps and expiry do not match the registry's stored anchor.");
   }
   if (expiresAt - createdAt !== BigInt(expectedDurationSeconds)) {
     throw new Error("On-chain anchor expiry does not match the requested duration.");
