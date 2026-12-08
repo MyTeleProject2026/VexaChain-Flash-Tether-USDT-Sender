@@ -84,9 +84,22 @@ A separate integration change is required after deployment and verification:
 - generate a unique cryptographically random 32-byte salt per record and persist it only in Neon;
 - compute the documented versioned commitment from canonical Neon values; commitment preparation is feature-flagged by `VEXACHAIN_COMMITMENTS_ENABLED=true` and remains disabled by default;
 - request explicit user wallet approval for each `anchorRecord` transaction;
-- wait for confirmations and verify receipt status, contract address, event signature, record hash, creator, and expiry; this receipt-verification endpoint is not yet implemented and must be completed before enabling actual anchor submissions;
-- persist transaction hash and block number in Neon only after successful receipt verification;
+- submit the user's wallet-signed `anchorRecord` transaction only after explicit wallet approval; the backend endpoint `POST /api/registry/entries/:id/confirm-anchor` independently checks Ethereum Mainnet chain ID, transaction destination and signer, calldata commitment and duration, successful receipt, three confirmations, the `RecordAnchored` event, and the contract's stored anchor; it then reconciles Neon creation and expiry timestamps with the on-chain anchor;
+- persist the transaction hash and reconciled anchor timestamps in Neon only after successful receipt verification;
 - represent pending, confirmed, failed, and expired states accurately;
 - never display the commitment as a token balance, USDT deposit, proof of funds, or external-wallet asset.
 
 Do not put private keys, seed phrases, salts, database URLs, or RPC secrets in GitHub or frontend bundles. No deployment has been performed by this change.
+
+
+## Receipt verification implementation status
+
+The backend now contains a Mainnet-only receipt verification module and an authenticated endpoint at `POST /api/registry/entries/:id/confirm-anchor`. It requires the user's existing wallet-authenticated session and a transaction hash. It verifies the transaction and event against the configured contract, requires three confirmations, recomputes the salted commitment from Neon using the encrypted salt, and reconciles Neon timestamps with the contract's anchor timestamps.
+
+The endpoint remains unavailable unless all of the following are explicitly configured on the backend:
+- `VEXACHAIN_ANCHOR_VERIFICATION_ENABLED=true`;
+- `ETHEREUM_MAINNET_RPC_URL`;
+- `VEXACHAIN_REGISTRY_CONTRACT_ADDRESS`;
+- `VEXACHAIN_COMMITMENTS_ENABLED=true` for records that need commitments.
+
+Do not enable these flags or configure a contract address until the exact source has been independently reviewed, deployed by the wallet owner, and verified on Ethereum Mainnet. The API verifies an already submitted transaction; it does not hold keys, sign transactions, or submit transactions.
