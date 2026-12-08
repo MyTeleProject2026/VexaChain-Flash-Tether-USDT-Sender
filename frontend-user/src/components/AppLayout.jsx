@@ -1,1 +1,23 @@
-import{Wallet,LayoutDashboard,ArrowLeftRight,History,Settings,ShieldCheck,Clock3}from"lucide-react";export default function AppLayout({page,setPage,account,balance,onConnect,onDisconnect,children}){const items=[[LayoutDashboard,"Dashboard","dashboard"],[ArrowLeftRight,"Send USDT","send"],[History,"Activity","activity"],[Clock3,"Demo registry","registry"],[Settings,"Settings","settings"]];return <div className="shell"><aside><div className="brand"><b>B</b> VexaChain</div><small>ASSETS</small><div className="asset"><i>$</i> USD <span>—</span></div><div className="asset"><i>₮</i> USDT <span>{balance??"—"}</span></div><small>WORKSPACE</small>{items.map(([I,label,key])=><button className={page===key?"nav active":"nav"} onClick={()=>setPage(key)} key={key}><I size={17}/>{label}</button>)}<div className="sidebottom"><ShieldCheck/> Non-custodial wallet</div></aside><main><header><span>Ethereum Mainnet <i className="dot"/> · Official Tether USDT</span>{account?<button className="connect" onClick={onDisconnect}><Wallet/>{account.slice(0,6)}…{account.slice(-4)}</button>:<button className="connect" onClick={onConnect}><Wallet/> Connect wallet</button>}</header><div className="content">{children}<footer>© 2026 VexaChain <span>Non-custodial · Ethereum Mainnet</span></footer></div></main></div>}
+import { Wallet, Clock3, ShieldCheck } from "lucide-react";
+export default function AppLayout({account,onConnect,onDisconnect,children}) {
+  return <div className="shell">
+    <aside>
+      <div className="brand"><b>V</b> VexaChain</div>
+      <small>WORKSPACE</small>
+      <button className="nav active"><Clock3 size={17}/> Temporary registry</button>
+      <div className="sidebottom"><ShieldCheck/> Demo records only</div>
+    </aside>
+    <main>
+      <header>
+        <span>Temporary visibility registry <i className="dot"/> No token transfers</span>
+        {account
+          ? <button className="connect" onClick={onDisconnect}><Wallet/>{account.slice(0,6)}…{account.slice(-4)}</button>
+          : <button className="connect" onClick={onConnect}><Wallet/> Connect wallet</button>}
+      </header>
+      <div className="content">
+        {children}
+        <footer>© 2026 VexaChain <span>Temporary registry · No external wallet balance changes</span></footer>
+      </div>
+    </main>
+  </div>;
+}
