@@ -43,6 +43,7 @@ function WalletApp() {
         return;
       }
       if (Number(chainId) !== 1) {
+        authAttempt.current = "";
         setAccount("");
         setSession("");
         sessionStorage.removeItem("walletSession");
