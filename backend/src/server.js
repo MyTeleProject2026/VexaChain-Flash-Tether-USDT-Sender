@@ -216,7 +216,7 @@ app.get("/api/registry/entries", requireAuth, async (req, res, next) => {
       [req.identity.sub]
     );
     const q = await pool.query(
-      "SELECT id,network,recipient_address,demo_amount::text,duration_seconds,status,created_at,expires_at FROM registry_entries WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100",
+      "SELECT id,network,recipient_address,demo_amount::text,duration_seconds,status,created_at,expires_at,commitment_version,commitment_hash FROM registry_entries WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100",
       [req.identity.sub]
     );
     res.json({ entries: q.rows.map(entry => ({
