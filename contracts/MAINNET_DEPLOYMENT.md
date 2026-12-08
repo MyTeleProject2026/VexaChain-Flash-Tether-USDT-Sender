@@ -82,9 +82,9 @@ The current application stores recipient details and demonstration quantities in
 A separate integration change is required after deployment and verification:
 - configure the verified Mainnet contract address and chain ID in backend configuration;
 - generate a unique cryptographically random 32-byte salt per record and persist it only in Neon;
-- compute the documented versioned commitment from canonical Neon values;
+- compute the documented versioned commitment from canonical Neon values; commitment preparation is feature-flagged by `VEXACHAIN_COMMITMENTS_ENABLED=true` and remains disabled by default;
 - request explicit user wallet approval for each `anchorRecord` transaction;
-- wait for confirmations and verify receipt status, contract address, event signature, record hash, creator, and expiry;
+- wait for confirmations and verify receipt status, contract address, event signature, record hash, creator, and expiry; this receipt-verification endpoint is not yet implemented and must be completed before enabling actual anchor submissions;
 - persist transaction hash and block number in Neon only after successful receipt verification;
 - represent pending, confirmed, failed, and expired states accurately;
 - never display the commitment as a token balance, USDT deposit, proof of funds, or external-wallet asset.
