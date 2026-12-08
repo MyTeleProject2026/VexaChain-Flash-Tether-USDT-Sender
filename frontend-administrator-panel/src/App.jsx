@@ -1,5 +1,5 @@
 import { useEffect,useState } from "react";
-import { ShieldCheck,LayoutDashboard,LockKeyhole,RefreshCw,LogOut,Users,Clock3,ExternalLink } from "lucide-react";
+import { ShieldCheck,LayoutDashboard,LockKeyhole,RefreshCw,LogOut,Users,Clock3 } from "lucide-react";
 const api=(import.meta.env.VITE_API_BASE_URL||"").replace(/\/$/,"");
 export default function App(){
   const [token,T]=useState(sessionStorage.getItem("adminToken")||"");
