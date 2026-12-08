@@ -63,7 +63,8 @@ async function initialize() {
     ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS commitment_hash VARCHAR(66);
     ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS salt_ciphertext TEXT;
     ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS salt_iv VARCHAR(24);
-    ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS salt_tag VARCHAR(32);\n    CREATE INDEX IF NOT EXISTS registry_entries_user_created_idx ON registry_entries(user_id, created_at DESC);
+    ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS salt_tag VARCHAR(32);
+    CREATE INDEX IF NOT EXISTS registry_entries_user_created_idx ON registry_entries(user_id, created_at DESC);
     CREATE UNIQUE INDEX IF NOT EXISTS registry_entries_anchor_tx_hash_unique ON registry_entries(anchor_tx_hash) WHERE anchor_tx_hash IS NOT NULL;
     CREATE INDEX IF NOT EXISTS registry_entries_expiry_idx ON registry_entries(expires_at);
     CREATE TABLE IF NOT EXISTS admin_audit_logs (
