@@ -115,7 +115,7 @@ function WalletApp() {
 
   return <>
     <AppLayout account={account} onConnect={connect} onDisconnect={disconnect}>
-      <Registry account={account} session={session} toast={toast} />
+      <Registry account={account} session={session} walletProvider={walletProvider} toast={toast} />
     </AppLayout>
     <Toast notice={notice} onClose={close} />
   </>;
