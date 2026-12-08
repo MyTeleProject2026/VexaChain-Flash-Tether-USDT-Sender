@@ -69,7 +69,7 @@ export default function Registry({ account, session, walletProvider, toast }) {
     if (!entry.commitment_hash) { toast("This record has no prepared commitment. Ask the administrator to enable commitment preparation.", "error"); return; }
     setAnchorBusy(entry.id);
     try {
-      const { BrowserProvider, getAddress } = await import("ethers");
+      const { BrowserProvider, Contract, getAddress } = await import("ethers");
       const provider = new BrowserProvider(walletProvider);
       const network = await provider.getNetwork();
       if (network.chainId !== 1n) throw Error("Switch your wallet to Ethereum Mainnet.");
