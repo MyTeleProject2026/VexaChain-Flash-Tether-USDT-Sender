@@ -1,4 +1,4 @@
-name: VexaChain CI
+name: VexaChain CI - source and safety verification
 
 on:
   push:
