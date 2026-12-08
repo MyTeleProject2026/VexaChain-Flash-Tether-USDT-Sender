@@ -19,6 +19,7 @@ The record's quantity is demonstration metadata only and has no monetary or toke
 - `frontend-user/`: React interface for creating and viewing temporary records.
 - `frontend-administrator-panel/`: administrator login, record overview, wallet directory, registry table, and audit log.
 - `contracts/src/VexaDemoRegistry.sol`: optional EVM on-chain metadata registry source only; not deployed or enabled by the current app.
+- `contracts/MAINNET_DEPLOYMENT.md`: Ethereum Mainnet-only deployment and verification runbook.
 - `render.yaml`: three Render services.
 - `.github/workflows/ci.yml`: build and syntax checks.
 
