@@ -57,7 +57,11 @@ async function initialize() {
       expires_at TIMESTAMPTZ NOT NULL,
       CHECK (expires_at > created_at)
     );
-    ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS commitment_version VARCHAR(32);\n    ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS commitment_hash VARCHAR(66);\n    ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS salt_ciphertext TEXT;\n    ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS salt_iv VARCHAR(24);\n    ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS salt_tag VARCHAR(32);\n    CREATE INDEX IF NOT EXISTS registry_entries_user_created_idx ON registry_entries(user_id, created_at DESC);
+    ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS commitment_version VARCHAR(32);
+    ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS commitment_hash VARCHAR(66);
+    ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS salt_ciphertext TEXT;
+    ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS salt_iv VARCHAR(24);
+    ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS salt_tag VARCHAR(32);\n    CREATE INDEX IF NOT EXISTS registry_entries_user_created_idx ON registry_entries(user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS registry_entries_expiry_idx ON registry_entries(expires_at);
     CREATE TABLE IF NOT EXISTS admin_audit_logs (
       id BIGSERIAL PRIMARY KEY,
