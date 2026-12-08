@@ -1,9 +1,12 @@
 {
   "name": "vexachain-temporary-registry-contracts",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
+  "type": "module",
   "scripts": {
-    "compile": "rm -rf build && solcjs --bin --abi --optimize --optimize-runs 200 src/VexaDemoRegistry.sol -o build"
+    "compile": "solcjs --bin --abi --optimize --optimize-runs 200 src/VexaDemoRegistry.sol -o build",
+    "test": "node scripts/verify-registry.mjs",
+    "verify": "npm run compile && npm test"
   },
   "devDependencies": {
     "solc": "0.8.30"
