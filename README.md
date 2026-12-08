@@ -43,7 +43,7 @@ Generate an administrator password hash from `backend/`:
 ```bash
 node -e "const b=require('bcryptjs'); console.log(b.hashSync(process.argv[1], 12))" 'REPLACE_WITH_A_LONG_UNIQUE_PASSWORD'
 ```
-Generate the JWT secret with `openssl rand -hex 32`. Never commit secrets, database URLs, RPC keys, private keys, seed phrases, or record salts.
+Generate the JWT secret with `openssl rand -hex 32`. Generate a separate `VEXACHAIN_RECORD_ENCRYPTION_KEY` with `openssl rand -hex 32` if commitment preparation is enabled. Never commit secrets, database URLs, RPC keys, private keys, seed phrases, or record salts.
 
 ## Contract status
 The hash-only `VexaDemoRegistry.sol` contract stores a salted `bytes32` commitment, creator address, creation time, and logical expiry. Recipient network, recipient address, demonstration quantity, and the random salt remain off-chain in Neon. The commitment protocol and Mainnet deployment checklist are documented in [`contracts/MAINNET_DEPLOYMENT.md`](contracts/MAINNET_DEPLOYMENT.md).
