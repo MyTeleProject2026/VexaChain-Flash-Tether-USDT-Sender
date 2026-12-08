@@ -26,7 +26,7 @@ jobs:
             build: npm run build
           - app: backend
             path: backend
-            build: node --check src/server.js
+            build: npm test && node --check src/server.js
           - app: contracts
             path: contracts
             build: npm run verify
