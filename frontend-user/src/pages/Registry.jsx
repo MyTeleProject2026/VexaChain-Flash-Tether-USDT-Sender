@@ -78,7 +78,7 @@ export default function Registry({ account, session, walletProvider, toast }) {
       const contract = new Contract(getAddress(REGISTRY_ADDRESS), REGISTRY_ABI, signer);
       const tx = await contract.anchorRecord(entry.commitment_hash, Number(entry.duration_seconds));
       toast("Anchor transaction submitted. Waiting for the wallet transaction receipt…", "info");
-      await tx.wait(1);
+      await tx.wait(3);
       const response = await fetch(API + "/api/registry/entries/" + encodeURIComponent(entry.id) + "/confirm-anchor", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + session },
