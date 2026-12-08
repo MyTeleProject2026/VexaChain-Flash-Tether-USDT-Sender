@@ -2,109 +2,60 @@
 pragma solidity ^0.8.24;
 
 /// @title VexaDemoRegistry
-/// @notice Public, expiring demonstration metadata only. This contract does
-/// not mint, transfer, approve, hold, or interact with ERC-20 tokens or USDT.
-/// @dev A record is anchored on the EVM chain where this contract is deployed.
-/// The recipient network/address are descriptive metadata and are NOT a token
-/// transfer, deposit, or change to the recipient's wallet balance.
+/// @notice Privacy-preserving anchor for VexaChain demonstration records.
+/// @dev Only a salted bytes32 commitment is stored on-chain. Recipient network,
+/// recipient address, demonstration quantity, and other record details remain
+/// off-chain in Neon. This contract is not a token and does not affect balances.
 contract VexaDemoRegistry {
-    struct DemoRecord {
+    struct Anchor {
         address creator;
-        string recipientNetwork;
-        string recipientAddress;
-        uint256 demoAmountMicrounits;
         uint64 createdAt;
         uint64 expiresAt;
     }
 
-    uint256 public nextRecordId = 1;
-    mapping(uint256 => DemoRecord) private records;
+    mapping(bytes32 => Anchor) private anchors;
 
-    event DemoRecordCreated(
-        uint256 indexed recordId,
-        uint256 indexed anchorChainId,
+    event RecordAnchored(
+        bytes32 indexed recordHash,
         address indexed creator,
-        string recipientNetwork,
-        string recipientAddress,
-        uint256 demoAmountMicrounits,
         uint64 createdAt,
         uint64 expiresAt
     );
 
-    error InvalidRecipient();
-    error InvalidNetwork();
-    error InvalidDemoAmount();
+    error InvalidRecordHash();
     error InvalidDuration();
+    error RecordAlreadyAnchored();
     error RecordNotFound();
 
-    /// @notice Creates a permanent on-chain metadata record with a logical expiry.
-    /// @param recipientNetwork One of ethereum, bsc, tron, polygon, arbitrum, base.
-    /// @param recipientAddress Address string on the selected recipient network.
-    /// @param demoAmountMicrounits Arbitrary display quantity with six decimals;
-    /// it has no token or monetary value.
-    /// @param durationSeconds One of the seven supported demo durations.
-    function createDemoRecord(
-        string calldata recipientNetwork,
-        string calldata recipientAddress,
-        uint256 demoAmountMicrounits,
-        uint32 durationSeconds
-    ) external returns (uint256 recordId) {
-        if (bytes(recipientAddress).length == 0 || bytes(recipientAddress).length > 128) {
-            revert InvalidRecipient();
-        }
-        if (!_validNetwork(recipientNetwork)) revert InvalidNetwork();
-        if (demoAmountMicrounits == 0) revert InvalidDemoAmount();
+    /// @notice Anchor a salted commitment to a VexaChain demonstration record.
+    /// @param recordHash keccak256 commitment computed off-chain using the
+    /// documented VexaChainDemoRecord:v1 encoding and a private random salt.
+    /// @param durationSeconds One of the supported logical durations.
+    function anchorRecord(bytes32 recordHash, uint32 durationSeconds) external {
+        if (recordHash == bytes32(0)) revert InvalidRecordHash();
         if (!_validDuration(durationSeconds)) revert InvalidDuration();
+        if (anchors[recordHash].creator != address(0)) revert RecordAlreadyAnchored();
 
         uint64 createdAt = uint64(block.timestamp);
         uint64 expiresAt = uint64(block.timestamp + uint256(durationSeconds));
-        recordId = nextRecordId++;
-
-        records[recordId] = DemoRecord({
+        anchors[recordHash] = Anchor({
             creator: msg.sender,
-            recipientNetwork: recipientNetwork,
-            recipientAddress: recipientAddress,
-            demoAmountMicrounits: demoAmountMicrounits,
             createdAt: createdAt,
             expiresAt: expiresAt
         });
 
-        emit DemoRecordCreated(
-            recordId,
-            block.chainid,
-            msg.sender,
-            recipientNetwork,
-            recipientAddress,
-            demoAmountMicrounits,
-            createdAt,
-            expiresAt
-        );
+        emit RecordAnchored(recordHash, msg.sender, createdAt, expiresAt);
     }
 
-    function getDemoRecord(uint256 recordId)
-        external
-        view
-        returns (DemoRecord memory record)
-    {
-        record = records[recordId];
-        if (record.creator == address(0)) revert RecordNotFound();
+    function getAnchor(bytes32 recordHash) external view returns (Anchor memory anchor) {
+        anchor = anchors[recordHash];
+        if (anchor.creator == address(0)) revert RecordNotFound();
     }
 
-    /// @notice Expiry is logical only; the permanent record remains public.
-    function isExpired(uint256 recordId) external view returns (bool) {
-        DemoRecord memory record = records[recordId];
-        if (record.creator == address(0)) revert RecordNotFound();
-        return block.timestamp >= record.expiresAt;
-    }
-
-    function _validNetwork(string calldata network) private pure returns (bool) {
-        bytes32 value = keccak256(bytes(network));
-        return value == keccak256("ethereum")
-            || value == keccak256("bsc")
-            || value == keccak256("tron")
-            || value == keccak256("polygon")
-            || value == keccak256("arbitrum")
-            || value == keccak256("base");
+    function isExpired(bytes32 recordHash) external view returns (bool) {
+        Anchor memory anchor = anchors[recordHash];
+        if (anchor.creator == address(0)) revert RecordNotFound();
+        return block.timestamp >= anchor.expiresAt;
     }
 
     function _validDuration(uint32 durationSeconds) private pure returns (bool) {
