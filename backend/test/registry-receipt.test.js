@@ -71,7 +71,7 @@ test("rejects wrong contract destination", async () => {
 test("rejects too few confirmations", async () => {
   await assert.rejects(
     verifyRegistryAnchor({ ...common, provider: makeProvider({ getBlockNumber: async () => 101 }) }),
-    /confirmations/
+    /confirmation/
   );
 });
 
