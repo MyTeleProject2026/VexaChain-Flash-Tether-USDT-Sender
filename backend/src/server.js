@@ -235,7 +235,7 @@ app.post("/api/registry/entries/:id/confirm-anchor", requireAuth, writeLimiter, 
     );
     if (!row.rowCount) return res.status(404).json({ error: "Demonstration record not found." });
     const entry = row.rows[0];
-    if (entry.anchor_tx_hash === txHash && entry.status === "anchored") {
+    if (entry.anchor_tx_hash === txHash && ["anchored", "expired"].includes(entry.status)) {
       return res.json({ status: "anchored", transactionHash: txHash, idempotent: true, walletBalanceEffect: "none" });
     }
     if (entry.status !== "awaiting_anchor" || entry.anchor_tx_hash) {
@@ -299,7 +299,7 @@ app.get("/api/registry/entries", requireAuth, async (req, res, next) => {
       [req.identity.sub]
     );
     const q = await pool.query(
-      "SELECT id,network,recipient_address,demo_amount::text,duration_seconds,status,created_at,expires_at,commitment_version,commitment_hash FROM registry_entries WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100",
+      "SELECT id,network,recipient_address,demo_amount::text,duration_seconds,status,created_at,expires_at,commitment_version,commitment_hash,anchor_tx_hash FROM registry_entries WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100",
       [req.identity.sub]
     );
     res.json({ entries: q.rows.map(entry => ({
