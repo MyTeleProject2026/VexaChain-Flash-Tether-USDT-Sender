@@ -7,6 +7,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { randomBytes } from "node:crypto";
 import { getAddress, verifyMessage, isHexString } from "ethers";
+import { createRecordCommitment, encryptRecordSalt, loadRecordEncryptionKey } from "./record-commitment.js";
 
 const { Pool } = pg;
 const app = express();
@@ -47,11 +48,16 @@ async function initialize() {
       duration_seconds INTEGER NOT NULL CHECK (duration_seconds IN (3600,21600,43200,86400,259200,604800,2592000)),
       status VARCHAR(32) NOT NULL DEFAULT 'awaiting_anchor' CHECK (status IN ('awaiting_anchor','anchored','expired','failed')),
       anchor_tx_hash VARCHAR(128),
+      commitment_version VARCHAR(32),
+      commitment_hash VARCHAR(66),
+      salt_ciphertext TEXT,
+      salt_iv VARCHAR(24),
+      salt_tag VARCHAR(32),
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       expires_at TIMESTAMPTZ NOT NULL,
       CHECK (expires_at > created_at)
     );
-    CREATE INDEX IF NOT EXISTS registry_entries_user_created_idx ON registry_entries(user_id, created_at DESC);
+    ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS commitment_version VARCHAR(32);\n    ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS commitment_hash VARCHAR(66);\n    ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS salt_ciphertext TEXT;\n    ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS salt_iv VARCHAR(24);\n    ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS salt_tag VARCHAR(32);\n    CREATE INDEX IF NOT EXISTS registry_entries_user_created_idx ON registry_entries(user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS registry_entries_expiry_idx ON registry_entries(expires_at);
     CREATE TABLE IF NOT EXISTS admin_audit_logs (
       id BIGSERIAL PRIMARY KEY,
@@ -172,16 +178,31 @@ app.post("/api/registry/entries", requireAuth, writeLimiter, async (req, res, ne
       return res.status(400).json({ error: "Enter a positive demonstration amount with up to six decimal places." });
     }
     if (!REGISTRY_DURATIONS.has(duration)) return res.status(400).json({ error: "Choose a supported visibility duration." });
+    let commitment = null;
+    let encryptedSalt = null;
+    if (process.env.VEXACHAIN_COMMITMENTS_ENABLED === "true") {
+      let encryptionKey;
+      try { encryptionKey = loadRecordEncryptionKey(); }
+      catch { return res.status(503).json({ error: "Private record commitment storage is not configured. Contact the administrator." }); }
+      commitment = createRecordCommitment({
+        creatorAddress: req.identity.wallet,
+        network,
+        recipientAddress: recipient,
+        demoAmount: amount,
+        durationSeconds: duration
+      });
+      encryptedSalt = encryptRecordSalt(commitment.salt, encryptionKey);
+    }
     const saved = await pool.query(
-      "INSERT INTO registry_entries(user_id,network,recipient_address,demo_amount,duration_seconds,expires_at) VALUES($1,$2,$3,$4,$5,NOW()+($5 * INTERVAL '1 second')) RETURNING id,network,recipient_address,demo_amount::text,duration_seconds,status,created_at,expires_at",
-      [req.identity.sub, network, recipient, amount, duration]
+      "INSERT INTO registry_entries(user_id,network,recipient_address,demo_amount,duration_seconds,expires_at,commitment_version,commitment_hash,salt_ciphertext,salt_iv,salt_tag) VALUES($1,$2,$3,$4,$5,NOW()+($5 * INTERVAL '1 second'),$6,$7,$8,$9,$10) RETURNING id,network,recipient_address,demo_amount::text,duration_seconds,status,created_at,expires_at,commitment_version,commitment_hash",
+      [req.identity.sub, network, recipient, amount, duration, commitment ? "VexaChainDemoRecord:v1" : null, commitment?.recordHash ?? null, encryptedSalt?.ciphertext ?? null, encryptedSalt?.iv ?? null, encryptedSalt?.tag ?? null]
     );
     await pool.query(
       "INSERT INTO admin_audit_logs(action,actor,details,ip_address) VALUES($1,$2,$3::jsonb,$4)",
       ["registry.created", req.identity.wallet, JSON.stringify({ id: saved.rows[0].id, network, recipient, demoAmount: amount, durationSeconds: duration }), req.ip]
     );
     res.status(201).json({
-      entry: { ...saved.rows[0], amountType: "DEMONSTRATION ONLY — NOT USDT", blockchainAnchor: "not_submitted", walletBalanceEffect: "none" },
+      entry: { ...saved.rows[0], amountType: "DEMONSTRATION ONLY — NOT USDT", blockchainAnchor: "not_submitted", commitmentStatus: commitment ? "prepared_not_submitted" : "disabled", walletBalanceEffect: "none" },
       notice: "A temporary VexaChain demonstration record was created. No blockchain transaction was submitted and no external wallet balance was changed."
     });
   } catch (e) { next(e); }
@@ -202,6 +223,7 @@ app.get("/api/registry/entries", requireAuth, async (req, res, next) => {
       ...entry,
       amountType: "DEMONSTRATION ONLY — NOT USDT",
       blockchainAnchor: "not_submitted",
+      commitmentStatus: entry.commitment_hash ? "prepared_not_submitted" : "disabled",
       walletBalanceEffect: "none"
     })) });
   } catch (e) { next(e); }
