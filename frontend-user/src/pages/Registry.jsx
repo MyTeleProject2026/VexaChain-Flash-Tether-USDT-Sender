@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { Contract } from "ethers";
 import { Clock3, RefreshCw, ShieldAlert, ExternalLink, CheckCircle2 } from "lucide-react";
 
 const API = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
@@ -25,6 +24,7 @@ export default function Registry({ account, session, walletProvider, toast }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [anchorBusy, setAnchorBusy] = useState("");
+  const [anchorHashes, setAnchorHashes] = useState({});
 
   const loadEntries = useCallback(async () => {
     if (!session) { setEntries([]); return; }
@@ -94,6 +94,30 @@ export default function Registry({ account, session, walletProvider, toast }) {
     } finally { setAnchorBusy(""); }
   }
 
+  async function verifyExistingAnchor(entry) {
+    const transactionHash = String(anchorHashes[entry.id] || "").trim();
+    if (!/^0x[0-9a-fA-F]{64}$/.test(transactionHash)) {
+      toast("Paste the 32-byte Ethereum transaction hash for this record.", "error");
+      return;
+    }
+    if (!session) { toast("Reconnect the wallet that created this record.", "error"); return; }
+    setAnchorBusy(entry.id);
+    try {
+      const response = await fetch(API + "/api/registry/entries/" + encodeURIComponent(entry.id) + "/confirm-anchor", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + session },
+        body: JSON.stringify({ transactionHash })
+      });
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || "The backend could not verify the anchor yet.");
+      setAnchorHashes(current => ({ ...current, [entry.id]: "" }));
+      toast("Ethereum Mainnet registry anchor verified. No token balance was transferred or changed.", "success");
+      await loadEntries();
+    } catch (e) {
+      toast(e.message || "Anchor verification is not complete yet. You can retry with the same transaction hash.", "error");
+    } finally { setAnchorBusy(""); }
+  }
+
   return <section className="panel registry-panel">
     <div className="between">
       <div><small className="registry-kicker">VEXACHAIN / TEMPORARY REGISTRY</small><h2>Create temporary record</h2></div>
@@ -126,7 +150,11 @@ export default function Registry({ account, session, walletProvider, toast }) {
             {entry.anchor_tx_hash&&<small><a href={"https://etherscan.io/tx/"+entry.anchor_tx_hash} target="_blank" rel="noreferrer">View verified anchor <ExternalLink size={12}/></a></small>}
           </div>
           <div className="registry-actions"><span className="registry-tag">NOT USDT</span>
-            {entry.commitment_hash&&!entry.anchor_tx_hash&&entry.status==="awaiting_anchor"&&<button className="connect" type="button" disabled={!!anchorBusy||!REGISTRY_ADDRESS||!walletProvider} onClick={()=>anchorEntry(entry)}>{anchorBusy===entry.id?"Confirming…":"Anchor on Ethereum"}</button>}
+            {entry.commitment_hash&&!entry.anchor_tx_hash&&entry.status==="awaiting_anchor"&&<>
+              <button className="connect" type="button" disabled={!!anchorBusy||!REGISTRY_ADDRESS||!walletProvider} onClick={()=>anchorEntry(entry)}>{anchorBusy===entry.id?"Confirming…":"Anchor on Ethereum"}</button>
+              <input aria-label="Existing Ethereum anchor transaction hash" value={anchorHashes[entry.id]||""} onChange={e=>setAnchorHashes(current=>({...current,[entry.id]:e.target.value}))} placeholder="0x transaction hash" autoComplete="off" spellCheck="false"/>
+              <button className="connect" type="button" disabled={!!anchorBusy||!(anchorHashes[entry.id]||"").trim()} onClick={()=>verifyExistingAnchor(entry)}>{anchorBusy===entry.id?"Verifying…":"Verify submitted transaction"}</button>
+            </>}
             {entry.anchor_tx_hash&&<span className="registry-verified"><CheckCircle2 size={14}/> Verified</span>}
           </div>
         </div>)}</div>}
