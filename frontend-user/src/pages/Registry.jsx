@@ -14,7 +14,7 @@ const DURATIONS = [
 ];
 function formatDate(value) { return new Date(value).toLocaleString(); }
 
-export default function Registry({ account, session, walletProvider, toast }) {
+export default function Registry({ account, session, walletProvider, tronAccount, tronSession, onConnectTron, onDisconnectTron, toast }) {
   const [network, setNetwork] = useState("ethereum");
   const [recipientAddress, setRecipientAddress] = useState("");
   const [demoAmount, setDemoAmount] = useState("");
@@ -30,6 +30,11 @@ export default function Registry({ account, session, walletProvider, toast }) {
   const [settlementAmount, setSettlementAmount] = useState("");
   const [settlements, setSettlements] = useState([]);
   const [settlementBusy, setSettlementBusy] = useState(false);
+  const [tronTxHash, setTronTxHash] = useState("");
+  const [tronRecipient, setTronRecipient] = useState("");
+  const [tronAmount, setTronAmount] = useState("");
+  const [tronSettlements, setTronSettlements] = useState([]);
+  const [tronSettlementBusy, setTronSettlementBusy] = useState(false);
 
   const loadEntries = useCallback(async () => {
     if (!session) { setEntries([]); return; }
@@ -96,6 +101,37 @@ export default function Registry({ account, session, walletProvider, toast }) {
       await loadSettlements();
     } catch (e) { toast(e.message || "Settlement verification failed.", "error"); }
     finally { setSettlementBusy(false); }
+  }
+
+
+  const loadTronSettlements = useCallback(async () => {
+    if (!tronSession) { setTronSettlements([]); return; }
+    try {
+      const response = await fetch(API + "/api/settlements", { headers: { Authorization: "Bearer " + tronSession } });
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || "Could not load TRON settlement history.");
+      setTronSettlements((result.settlements || []).filter(item => item.network === "tron"));
+    } catch (e) { setError(e.message || "Could not load TRON settlement history."); }
+  }, [tronSession]);
+  useEffect(() => { loadTronSettlements(); }, [loadTronSettlements]);
+
+  async function verifyExistingTronSettlement(event) {
+    event.preventDefault();
+    if (!tronSession || !tronAccount) { toast("Connect the TRON wallet that sent the transfer.", "error"); return; }
+    setTronSettlementBusy(true);
+    try {
+      const response = await fetch(API + "/api/settlements/verify-tron-usdt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + tronSession },
+        body: JSON.stringify({ transactionHash: tronTxHash.trim(), recipientAddress: tronRecipient.trim(), amount: tronAmount.trim() })
+      });
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || "The TRON transfer could not be verified.");
+      setTronTxHash(""); setTronRecipient(""); setTronAmount("");
+      toast("Existing TRON Mainnet USDt transfer verified. No new transaction was submitted.", "success");
+      await loadTronSettlements();
+    } catch (e) { toast(e.message || "TRON settlement verification failed.", "error"); }
+    finally { setTronSettlementBusy(false); }
   }
 
   async function anchorEntry(entry) {
@@ -187,6 +223,33 @@ export default function Registry({ account, session, walletProvider, toast }) {
       {settlements.length===0?<div className="empty">No verified external settlements recorded for this wallet.</div>
         :<div className="activity-list">{settlements.map(item=><div className="activity-row" key={item.id}><div><b>{item.amount} USDt · Ethereum Mainnet</b><small>{item.sender_address.slice(0,12)}… → {item.recipient_address.slice(0,12)}…</small><small>{item.confirmations} confirmations · {formatDate(item.verified_at)}</small><small><a href={"https://etherscan.io/tx/"+item.tx_hash} target="_blank" rel="noreferrer">View transaction <ExternalLink size={12}/></a></small></div><span className="registry-verified"><CheckCircle2 size={14}/> Verified</span></div>)}</div>}
     </div>
+
+    <div className="registry-history">
+      <div className="between"><h3>Verify an existing TRON USDt transfer</h3>
+        {tronSession
+          ? <button className="connect" type="button" onClick={onDisconnectTron}>Disconnect TronLink</button>
+          : <button className="connect" type="button" onClick={onConnectTron}>Connect TronLink</button>}
+      </div>
+      <div className="registry-warning"><ShieldAlert size={18}/><span>Connect the TRON wallet that sent the transfer. VexaChain checks the issuer-listed TRC-20 USDt contract, the sender and recipient event, amount, and 20 confirmations. Signing the login message does not send a transaction or spend TRX.</span></div>
+      {tronSession
+        ? <>
+          <p className="fine">Authenticated TRON sender: <b>{tronAccount || "Connected wallet"}</b></p>
+          <form onSubmit={verifyExistingTronSettlement}>
+            <label>TRON transaction ID (64 hex characters)</label>
+            <input value={tronTxHash} onChange={e=>setTronTxHash(e.target.value)} placeholder="Transaction ID" autoComplete="off" spellCheck="false"/>
+            <label>Recipient TRON address</label>
+            <input value={tronRecipient} onChange={e=>setTronRecipient(e.target.value)} placeholder="T..." autoComplete="off" spellCheck="false"/>
+            <label>Actual USDt amount</label>
+            <input value={tronAmount} onChange={e=>setTronAmount(e.target.value)} placeholder="10.00" inputMode="decimal"/>
+            <button className="connect" type="submit" disabled={tronSettlementBusy||!tronTxHash.trim()||!tronRecipient.trim()||!tronAmount.trim()}>{tronSettlementBusy?"Verifying…":"Verify existing TRON settlement"}</button>
+          </form>
+          <div className="between"><h3>Verified TRON settlements</h3><button className="connect" type="button" onClick={loadTronSettlements}>Refresh</button></div>
+          {tronSettlements.length===0?<div className="empty">No verified TRON USDt transfers recorded for this wallet.</div>
+            :<div className="activity-list">{tronSettlements.map(item=><div className="activity-row" key={item.id}><div><b>{item.amount} USDt · TRON Mainnet</b><small>{item.sender_address.slice(0,10)}… → {item.recipient_address.slice(0,10)}…</small><small>{item.confirmations} confirmations · {formatDate(item.verified_at)}</small><small><a href={"https://tronscan.org/#/transaction/"+item.tx_hash} target="_blank" rel="noreferrer">View transaction <ExternalLink size={12}/></a></small></div><span className="registry-verified"><CheckCircle2 size={14}/> Verified</span></div>)}</div>}
+        </>
+        : <div className="empty">Connect TronLink to verify a real, already-confirmed TRON USDt transfer.</div>}
+    </div>
+
     <div className="registry-history">
       <div className="between"><h3>My records</h3><button className="connect" type="button" onClick={loadEntries} disabled={loading}><RefreshCw size={14}/> Refresh</button></div>
       {!session?<div className="empty">Connect your wallet to view your records.</div>
