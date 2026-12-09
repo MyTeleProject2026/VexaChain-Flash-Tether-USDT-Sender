@@ -8,10 +8,10 @@ const token = "0x00000000000000000000000000000000000000a1";
 const sender = "0x00000000000000000000000000000000000000b2";
 const recipient = "0x00000000000000000000000000000000000000c3";
 const txHash = "0x" + "11".repeat(32);
-function makeProvider({ chainId=1n, status=1, to=recipient, value=1_250_000n, block=100, current=115 }={}) {
+function makeProvider({ chainId=1n, status=1, from=sender, to=recipient, value=1_250_000n, block=100, current=115 }={}) {
   const encoded = iface.encodeEventLog(iface.getEvent("Transfer"), [sender,to,value]);
   const receipt = { status, blockNumber:block, logs:[{ address:token, topics:encoded.topics, data:encoded.data }] };
-  const tx = { hash:txHash, chainId, from:sender, to:token };
+  const tx = { hash:txHash, chainId, from, to:token };
   return {
     getNetwork:async()=>({chainId}),
     getTransaction:async()=>tx,
@@ -44,8 +44,5 @@ test("rejects insufficient confirmations", async()=>{
 });
 
 test("rejects a transfer sent by a different wallet", async()=>{
-  const provider = makeProvider();
-  const original = provider.getTransaction;
-  provider.getTransaction = async()=>({...await original(), from:recipient});
-  await assert.rejects(()=>verifyErc20Transfer({...input,provider}),/authenticated sender/);
+  await assert.rejects(()=>verifyErc20Transfer({...input,provider:makeProvider({from:recipient})}),/authenticated sender wallet/);
 });
