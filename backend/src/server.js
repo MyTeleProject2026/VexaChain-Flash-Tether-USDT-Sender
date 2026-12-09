@@ -12,7 +12,8 @@ import { Contract, JsonRpcProvider } from "ethers";
 import { REGISTRY_ABI, verifyRegistryAnchor } from "./registry-receipt.js";
 import { validateRecipientAddress, publicNetworkCapabilities } from "./network-adapters.js";
 import { getMainnetRpcHealth } from "./rpc-health.js";
-import { getOfficialUsdtReferences } from "./official-token-registry.js";
+import { getOfficialUsdtReferences, OFFICIAL_USDT_REFERENCES } from "./official-token-registry.js";
+import { verifyErc20Transfer } from "./erc20-settlement-verifier.js";
 
 const { Pool } = pg;
 const app = express();
@@ -67,6 +68,24 @@ async function initialize() {
     ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS salt_ciphertext TEXT;
     ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS salt_iv VARCHAR(24);
     ALTER TABLE registry_entries ADD COLUMN IF NOT EXISTS salt_tag VARCHAR(32);
+    CREATE TABLE IF NOT EXISTS settlement_verifications (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id BIGINT NOT NULL REFERENCES users(id),
+      network VARCHAR(32) NOT NULL CHECK (network IN ('ethereum')),
+      tx_hash VARCHAR(66) NOT NULL,
+      sender_address VARCHAR(42) NOT NULL,
+      recipient_address VARCHAR(42) NOT NULL,
+      token_address VARCHAR(42) NOT NULL,
+      amount NUMERIC(36,6) NOT NULL CHECK (amount > 0),
+      token_decimals SMALLINT NOT NULL CHECK (token_decimals BETWEEN 0 AND 36),
+      block_number BIGINT NOT NULL,
+      confirmations INTEGER NOT NULL CHECK (confirmations >= 1),
+      verification VARCHAR(64) NOT NULL CHECK (verification = 'confirmed_erc20_transfer_event'),
+      verified_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE(network, tx_hash)
+    );
+    CREATE INDEX IF NOT EXISTS settlement_verifications_user_created_idx ON settlement_verifications(user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS registry_entries_user_created_idx ON registry_entries(user_id, created_at DESC);
     CREATE UNIQUE INDEX IF NOT EXISTS registry_entries_anchor_tx_hash_unique ON registry_entries(anchor_tx_hash) WHERE anchor_tx_hash IS NOT NULL;
     CREATE INDEX IF NOT EXISTS registry_entries_expiry_idx ON registry_entries(expires_at);
@@ -360,6 +379,56 @@ app.post("/api/registry/entries/:id/confirm-anchor", requireAuth, writeLimiter, 
   } catch (e) { next(e); }
 });
 
+
+
+app.post("/api/settlements/verify-ethereum-usdt", requireAuth, writeLimiter, async (req, res, next) => {
+  try {
+    if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." });
+    const rpcUrl = process.env.ETHEREUM_MAINNET_RPC_URL;
+    if (!rpcUrl) return res.status(503).json({ error: "Ethereum Mainnet RPC is not configured." });
+    const transactionHash = String(req.body?.transactionHash || "").toLowerCase();
+    const recipient = req.body?.recipientAddress;
+    const amount = req.body?.amount;
+    if (!/^0x[0-9a-f]{64}$/.test(transactionHash)) return res.status(400).json({ error: "A valid Ethereum transaction hash is required." });
+    const recipientAddress = normalizeEvmAddress(recipient);
+    if (!recipientAddress) return res.status(400).json({ error: "A valid Ethereum recipient address is required." });
+    if (typeof amount !== "string" || !/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(amount) || Number(amount) <= 0) {
+      return res.status(400).json({ error: "Enter a positive USDt amount with up to six decimal places." });
+    }
+    const user = await pool.query("SELECT wallet_address FROM users WHERE id=$1", [req.identity.sub]);
+    if (!user.rowCount) return res.status(404).json({ error: "Authenticated wallet user was not found." });
+    const tokenReference = OFFICIAL_USDT_REFERENCES.find(item => item.network === "ethereum" && item.verification === "issuer_published");
+    if (!tokenReference) return res.status(503).json({ error: "An issuer-published Ethereum USDt contract reference is unavailable." });
+    const provider = new JsonRpcProvider(rpcUrl, 1, { staticNetwork: true });
+    let verified;
+    try {
+      verified = await verifyErc20Transfer({
+        provider, chainId: 1, trustedTokenAddress: tokenReference.contractAddress,
+        expectedSender: user.rows[0].wallet_address, expectedRecipient: recipientAddress,
+        expectedAmount: amount, decimals: tokenReference.decimals, transactionHash,
+        minimumConfirmations: 12
+      });
+    } catch (error) {
+      return res.status(422).json({ error: "The transaction could not be verified as a confirmed Ethereum USDt transfer from your authenticated wallet.", detail: String(error.message || "verification_failed") });
+    }
+    const inserted = await pool.query(
+      `INSERT INTO settlement_verifications(user_id,network,tx_hash,sender_address,recipient_address,token_address,amount,token_decimals,block_number,confirmations,verification)
+       VALUES($1,'ethereum',$2,$3,$4,$5,$6,$7,$8,$9,$10)
+       ON CONFLICT(network,tx_hash) DO NOTHING
+       RETURNING id,network,tx_hash,sender_address,recipient_address,token_address,amount::text,token_decimals,block_number,confirmations,verification,verified_at`,
+      [req.identity.sub, verified.transactionHash, verified.sender, verified.recipient, verified.tokenAddress, verified.amount, verified.decimals, verified.blockNumber, verified.confirmations, verified.verification]
+    );
+    if (inserted.rowCount) return res.status(201).json({ settlement: inserted.rows[0], duplicate: false, walletBalanceEffect: "actual_on_chain_transfer_only" });
+    const existing = await pool.query(
+      "SELECT id,user_id,network,tx_hash,sender_address,recipient_address,token_address,amount::text,token_decimals,block_number,confirmations,verification,verified_at FROM settlement_verifications WHERE network='ethereum' AND tx_hash=$1",
+      [verified.transactionHash]
+    );
+    if (!existing.rowCount || String(existing.rows[0].user_id) !== String(req.identity.sub)) return res.status(409).json({ error: "This transaction hash is already associated with another VexaChain account." });
+    const { user_id, ...settlement } = existing.rows[0];
+    return res.json({ settlement, duplicate: true, walletBalanceEffect: "actual_on_chain_transfer_only" });
+  } catch (e) { next(e); }
+});
+
 app.get("/api/registry/entries", requireAuth, async (req, res, next) => {
   try {
     if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." });
@@ -483,6 +552,16 @@ app.get("/api/admin/registry", requireAdmin, async (_, res, next) => {
       "SELECT r.id,r.network,r.recipient_address,r.demo_amount::text,r.duration_seconds,r.status,r.created_at,r.expires_at,r.commitment_version,r.commitment_hash,r.anchor_tx_hash,u.wallet_address AS creator_wallet FROM registry_entries r JOIN users u ON u.id=r.user_id ORDER BY r.created_at DESC LIMIT 500"
     );
     res.json({ entries: q.rows });
+  } catch (e) { next(e); }
+});
+
+
+app.get("/api/admin/settlements", requireAdmin, async (_, res, next) => {
+  try {
+    const q = await pool.query(
+      "SELECT s.id,s.network,s.tx_hash,s.sender_address,s.recipient_address,s.token_address,s.amount::text,s.token_decimals,s.block_number,s.confirmations,s.verification,s.verified_at,s.created_at,u.wallet_address AS account_wallet FROM settlement_verifications s JOIN users u ON u.id=s.user_id ORDER BY s.verified_at DESC LIMIT 500"
+    );
+    res.json({ settlements: q.rows, scope: "independently verified on-chain transfers only", simulatedCreditsIncluded: false });
   } catch (e) { next(e); }
 });
 
