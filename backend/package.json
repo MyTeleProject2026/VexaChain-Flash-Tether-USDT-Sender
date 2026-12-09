@@ -16,7 +16,8 @@
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
-    "pg": "^8.13.1"
+    "pg": "^8.13.1",
+    "tronweb": "^6.3.0"
   },
   "overrides": {
     "ws": "^8.23.0"
