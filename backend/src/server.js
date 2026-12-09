@@ -363,7 +363,7 @@ app.post("/api/registry/entries/:id/confirm-anchor", requireAuth, writeLimiter, 
     if (process.env.VEXACHAIN_ANCHOR_VERIFICATION_ENABLED !== "true") {
       return res.status(503).json({ error: "On-chain anchor verification is not enabled." });
     }
-    const rpcUrl = process.env.ETHEREUM_MAINNET_RPC_URL;
+    const rpcUrl = process.env.ETHEREUM_MAINNET_RPC_URL || process.env.ETHEREUM_RPC_URL;
     const registryAddress = process.env.VEXACHAIN_REGISTRY_CONTRACT_ADDRESS;
     if (!rpcUrl || !registryAddress) return res.status(503).json({ error: "Verified Ethereum Mainnet registry configuration is incomplete." });
     const suppliedTxHash = req.body?.transactionHash;
