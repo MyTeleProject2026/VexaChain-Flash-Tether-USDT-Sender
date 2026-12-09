@@ -381,6 +381,17 @@ app.post("/api/registry/entries/:id/confirm-anchor", requireAuth, writeLimiter, 
 
 
 
+app.get("/api/settlements", requireAuth, async (req, res, next) => {
+  try {
+    if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." });
+    const q = await pool.query(
+      "SELECT id,network,tx_hash,sender_address,recipient_address,token_address,amount::text,token_decimals,block_number,confirmations,verification,verified_at FROM settlement_verifications WHERE user_id=$1 ORDER BY verified_at DESC LIMIT 100",
+      [req.identity.sub]
+    );
+    res.json({ settlements: q.rows, scope: "confirmed on-chain transfers from this authenticated wallet" });
+  } catch (e) { next(e); }
+});
+
 app.post("/api/settlements/verify-ethereum-usdt", requireAuth, writeLimiter, async (req, res, next) => {
   try {
     if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." });
