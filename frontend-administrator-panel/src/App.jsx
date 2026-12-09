@@ -1,11 +1,11 @@
 import { useEffect,useState } from "react";
-import { ShieldCheck,LayoutDashboard,LockKeyhole,RefreshCw,LogOut,Users,Clock3 } from "lucide-react";
+import { ShieldCheck,LayoutDashboard,LockKeyhole,RefreshCw,LogOut,Users,Clock3,Settings,Save } from "lucide-react";
 const api=(import.meta.env.VITE_API_BASE_URL||"").replace(/\/$/,"");
 export default function App(){
   const [token,T]=useState(sessionStorage.getItem("adminToken")||"");
   const [user,U]=useState(""); const [pass,P]=useState("");
   const [data,D]=useState(null); const [users,US]=useState([]); const [entries,EN]=useState([]); const [audit,AU]=useState([]);
-  const [tab,TB]=useState("overview"); const [error,E]=useState(""); const [busy,B]=useState(false);
+  const [tab,TB]=useState("overview"); const [error,E]=useState(""); const [busy,B]=useState(false); const [settings,ST]=useState(null); const [saving,SV]=useState(false);
   async function request(path,t=token){const r=await fetch(api+path,{headers:{Authorization:"Bearer "+t}});const d=await r.json();if(!r.ok)throw Error(d.error||"Request failed.");return d}
   async function load(t=token){
     if(!t)return; B(true);E("");
@@ -25,13 +25,24 @@ export default function App(){
       const d=await r.json();if(!r.ok)throw Error(d.error||"Login failed.");P("");await load(d.token);
     }catch(e){E(e.message);B(false)}
   }
-  function logout(){T("");D(null);US([]);EN([]);AU([]);sessionStorage.removeItem("adminToken")}
+  function logout(){T("");D(null);US([]);EN([]);AU([]);ST(null);sessionStorage.removeItem("adminToken")}
+  async function saveSettings(e){
+    e.preventDefault();SV(true);E("");
+    try{
+      const r=await fetch(api+"/api/admin/settings",{method:"PUT",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({settings:settings.settings})});
+      const d=await r.json();if(!r.ok)throw Error(d.error||"Unable to save settings.");
+      ST(d);E("Settings saved."); 
+    }catch(e){E(e.message)}finally{SV(false)}
+  }
+  function patchSettings(patch){ST(current=>({...current,settings:{...current.settings,...patch}}))}
+  const networks=[["ethereum","Ethereum"],["bsc","BNB Smart Chain"],["tron","TRON"],["polygon","Polygon"],["arbitrum","Arbitrum One"],["base","Base"]];
+  const durations=[[3600,"1 hour"],[21600,"6 hours"],[43200,"12 hours"],[86400,"24 hours"],[259200,"3 days"],[604800,"7 days"],[2592000,"30 days"]];
   useEffect(()=>{if(token)load(token)},[]);
   return <div className="layout"><aside><div className="brand"><b>V</b> VexaChain</div><small>REGISTRY ADMIN</small>
     {data&&<><button className={tab==="overview"?"nav active":"nav"} onClick={()=>TB("overview")}><LayoutDashboard/> Overview</button>
       <button className={tab==="users"?"nav active":"nav"} onClick={()=>TB("users")}><Users/> Wallet users</button>
       <button className={tab==="records"?"nav active":"nav"} onClick={()=>TB("records")}><Clock3/> Temporary records</button>
-      <button className={tab==="audit"?"nav active":"nav"} onClick={()=>TB("audit")}><ShieldCheck/> Audit log</button></>}
+      <button className={tab==="audit"?"nav active":"nav"} onClick={()=>TB("audit")}><ShieldCheck/> Audit log</button><button className={tab==="settings"?"nav active":"nav"} onClick={()=>TB("settings")}><Settings/> Configuration</button></>}
     <div className="bottom"><ShieldCheck/> Demo registry only</div></aside>
     <main><header><div><small>CONTROL CENTER</small><h1>Temporary registry</h1></div>{data&&<button onClick={logout}><LogOut/> Sign out</button>}</header>
       {!data?<form className="card login" onSubmit={login}><LockKeyhole/><h2>Administrator sign in</h2><p>Use the administrator credentials configured on the backend.</p>
@@ -42,6 +53,16 @@ export default function App(){
         {tab==="overview"?<><section className="cards">{[["REGISTERED WALLETS",data.registeredWallets],["TOTAL RECORDS",data.totalRecords],["ACTIVE RECORDS",data.activeRecords],["EXPIRED RECORDS",data.expiredRecords]].map(([a,b])=><div className="card" key={a}><small>{a}</small><h2>{b}</h2></div>)}</section>
           <section className="card"><h2>Registry configuration</h2><p>Status: {data.status}</p><p>Recipient networks: {data.networks.join(", ")}</p><p>Blockchain submission: disabled</p><p>External wallet balance effect: none</p><p>Updated: {new Date(data.updatedAt).toLocaleString()}</p></section></>
         :tab==="users"?<section className="card"><h2>Wallet users</h2><div className="table-wrap"><table><thead><tr><th>Wallet</th><th>Joined</th><th>Records</th></tr></thead><tbody>{users.map(x=><tr key={x.id}><td>{x.wallet_address.slice(0,10)}…{x.wallet_address.slice(-7)}</td><td>{new Date(x.created_at).toLocaleDateString()}</td><td>{x.record_count}</td></tr>)}</tbody></table></div></section>
+        :tab==="settings"?<section className="card"><h2>Platform configuration</h2><p className="muted">These settings control demonstration-record creation only. Contract addresses are reference metadata; they do not authorize transfers or change external wallet balances.</p>
+          {settings&&<form onSubmit={saveSettings} className="settings-form">
+            <h3>Enabled mainnets</h3>{networks.map(([id,label])=><label className="setting-row" key={id}><input type="checkbox" checked={settings.settings.enabledNetworks.includes(id)} onChange={e=>patchSettings({enabledNetworks:e.target.checked?[...settings.settings.enabledNetworks,id]:settings.settings.enabledNetworks.filter(x=>x!==id)})}/>{label}</label>)}
+            <h3>Allowed visibility durations</h3>{durations.map(([value,label])=><label className="setting-row" key={value}><input type="checkbox" checked={settings.settings.allowedDurationsSeconds.includes(value)} onChange={e=>patchSettings({allowedDurationsSeconds:e.target.checked?[...settings.settings.allowedDurationsSeconds,value]:settings.settings.allowedDurationsSeconds.filter(x=>x!==value)})}/>{label}</label>)}
+            <h3>Maximum demonstration amount</h3><input value={settings.settings.maxDemoAmount} onChange={e=>patchSettings({maxDemoAmount:e.target.value})} inputMode="decimal"/>
+            <h3>Token contract reference metadata</h3><p className="muted">Optional network address references. They are not presented as verified Tether contracts.</p>
+            {networks.map(([id,label])=><label className="field" key={id}>{label}<input value={settings.settings.tokenContracts?.[id]||""} placeholder="Optional contract address" onChange={e=>patchSettings({tokenContracts:{...settings.settings.tokenContracts,[id]:e.target.value}})}/></label>)}
+            <button disabled={saving||!settings.settings.enabledNetworks.length||!settings.settings.allowedDurationsSeconds.length}><Save/>{saving?"Saving…":"Save configuration"}</button>
+            <p className="muted">Last updated: {settings.updatedAt?new Date(settings.updatedAt).toLocaleString():"Defaults"} · Saved changes are recorded in the audit log.</p>
+          </form>}</section>
         :tab==="records"?<section className="card"><h2>Temporary records</h2><div className="table-wrap"><table><thead><tr><th>Created</th><th>Network</th><th>Recipient</th><th>Demo quantity</th><th>Expires</th><th>Anchor</th><th>Status</th></tr></thead><tbody>{entries.map(x=><tr key={x.id}><td>{new Date(x.created_at).toLocaleString()}</td><td>{x.network}</td><td>{x.recipient_address.slice(0,10)}…</td><td>{x.demo_amount} DEMO</td><td>{new Date(x.expires_at).toLocaleString()}</td><td>{x.anchor_tx_hash?<a href={"https://etherscan.io/tx/"+x.anchor_tx_hash} target="_blank" rel="noreferrer">View transaction</a>:x.commitment_hash?"Prepared · not anchored":"Not prepared"}</td><td>{x.status}</td></tr>)}</tbody></table></div><p className="muted">All quantities are demonstration metadata only, not token balances.</p></section>
         :<section className="card"><h2>Security audit log</h2><div className="table-wrap"><table><thead><tr><th>Time</th><th>Event</th><th>Actor</th><th>Details</th><th>IP</th></tr></thead><tbody>{audit.map(x=><tr key={x.id}><td>{new Date(x.created_at).toLocaleString()}</td><td>{x.action}</td><td>{x.actor}</td><td><code>{JSON.stringify(x.details)}</code></td><td>{x.ip_address||"—"}</td></tr>)}</tbody></table></div></section>}
       </>}</main></div>;
