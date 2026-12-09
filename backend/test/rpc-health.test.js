@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { probeEvmMainnet, getMainnetRpcHealth } from "../src/rpc-health.js";
+import { probeEvmMainnet, probeTronMainnet, getMainnetRpcHealth } from "../src/rpc-health.js";
 
 test("RPC health reports unconfigured endpoints without making network calls", async () => {
   const result = await probeEvmMainnet("ethereum", {});
@@ -14,7 +14,7 @@ test("RPC health rejects non-HTTPS endpoints", async () => {
 });
 
 test("RPC health rejects unsupported networks", async () => {
-  const result = await probeEvmMainnet("tron", {});
+  const result = await probeTronMainnet({});
   assert.equal(result.status, "unsupported");
 });
 
