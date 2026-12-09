@@ -40,6 +40,7 @@ export async function verifyErc20Transfer({
     provider.getBlockNumber()
   ]);
   if (!tx || !receipt) throw new Error("Transaction or receipt not found.");
+  if (!tx.from || getAddress(tx.from) !== sender) throw new Error("Transaction origin does not match the authenticated sender wallet.");
   if (receipt.status !== 1) throw new Error("Transaction execution failed.");
   if (tx.chainId !== BigInt(chainId)) throw new Error("Transaction chain ID does not match.");
   if (currentBlock - receipt.blockNumber + 1 < minimumConfirmations) throw new Error("Transaction has insufficient confirmations.");
