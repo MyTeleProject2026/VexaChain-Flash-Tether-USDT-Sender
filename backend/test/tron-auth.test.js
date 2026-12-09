@@ -11,8 +11,8 @@ test("accepts a valid TRON base58 address", () => {
   assert.equal(isValidTronAddress(address), true);
   assert.equal(isValidTronAddress("0x1234"), false);
 });
-test("recovers the signer from a TIP-191 message signature", () => {
-  const signature = Trx.signMessageV2(message, privateKey);
+test("recovers the signer from a TIP-191 message signature", async () => {
+  const signature = await Trx.signMessageV2(message, privateKey);
   assert.equal(recoverTronMessageAddress(message, signature), address);
 });
 test("rejects malformed TRON signatures", () => {
