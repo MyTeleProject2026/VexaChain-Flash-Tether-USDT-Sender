@@ -77,6 +77,20 @@ async function initialize() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS admin_audit_created_idx ON admin_audit_logs(created_at DESC);
+    CREATE TABLE IF NOT EXISTS platform_settings (
+      id SMALLINT PRIMARY KEY CHECK (id = 1),
+      settings JSONB NOT NULL,
+      updated_by VARCHAR(160) NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    INSERT INTO platform_settings(id, settings, updated_by)
+    VALUES (1, jsonb_build_object(
+      'enabledNetworks', jsonb_build_array('ethereum','bsc','tron','polygon','arbitrum','base'),
+      'allowedDurationsSeconds', jsonb_build_array(3600,21600,43200,86400,259200,604800,2592000),
+      'maxDemoAmount', '1000000',
+      'tokenContracts', jsonb_build_object()
+    ), 'system:defaults')
+    ON CONFLICT (id) DO NOTHING;
   `);
 }
 
@@ -120,6 +134,30 @@ function validRegistryRecipient(network, value) {
   if (typeof value !== "string" || value.length > 128) return false;
   return validateRecipientAddress(network, value).valid;
 }
+const DEFAULT_SETTINGS = Object.freeze({
+  enabledNetworks: [...REGISTRY_NETWORKS],
+  allowedDurationsSeconds: [...REGISTRY_DURATIONS],
+  maxDemoAmount: "1000000",
+  tokenContracts: {}
+});
+async function getPlatformSettings() {
+  const q = await pool.query("SELECT settings,updated_by,updated_at FROM platform_settings WHERE id=1");
+  return q.rows[0] ?? { settings: DEFAULT_SETTINGS, updated_by: "system:defaults", updated_at: null };
+}
+function validatePlatformSettings(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return "Settings object is required.";
+  const networks = input.enabledNetworks;
+  if (!Array.isArray(networks) || networks.length < 1 || networks.some(n => !REGISTRY_NETWORKS.has(n)) || new Set(networks).size !== networks.length) return "Enabled networks must be a unique non-empty subset of supported networks.";
+  const durations = input.allowedDurationsSeconds;
+  if (!Array.isArray(durations) || durations.length < 1 || durations.some(n => !REGISTRY_DURATIONS.has(Number(n))) || new Set(durations.map(Number)).size !== durations.length) return "Durations must be a unique non-empty subset of supported durations.";
+  if (typeof input.maxDemoAmount !== "string" || !/^(?=.*[1-9])\d{1,12}(?:\.\d{1,6})?$/.test(input.maxDemoAmount)) return "Maximum demonstration amount must be a positive decimal with up to six places.";
+  if (input.tokenContracts === null || typeof input.tokenContracts !== "object" || Array.isArray(input.tokenContracts)) return "Token contract metadata must be an object.";
+  for (const [network, address] of Object.entries(input.tokenContracts)) {
+    if (!REGISTRY_NETWORKS.has(network) || typeof address !== "string" || address.length > 128) return "Token contract metadata contains an unsupported network or invalid value.";
+    if (address && !validRegistryRecipient(network, address)) return "Token contract address format does not match its network.";
+  }
+  return null;
+}
 
 app.get("/health", async (_, res) => {
   try {
@@ -130,14 +168,22 @@ app.get("/health", async (_, res) => {
   }
 });
 
-app.get("/api/public/config", (_, res) => res.json({
-  mode: "temporary-visibility-registry",
-  networks: publicNetworkCapabilities(),
-  durationsSeconds: [...REGISTRY_DURATIONS],
-  recordType: "DEMONSTRATION ONLY — NOT USDT",
-  blockchainSubmission: false,
-  walletBalanceEffect: "none"
-}));
+app.get("/api/public/config", async (_, res, next) => {
+  try {
+    const { settings } = await getPlatformSettings();
+    const enabled = new Set(settings.enabledNetworks || []);
+    res.json({
+      mode: "temporary-visibility-registry",
+      networks: publicNetworkCapabilities().map(n => ({ ...n, enabled: enabled.has(n.id) })),
+      durationsSeconds: settings.allowedDurationsSeconds || [],
+      maxDemoAmount: settings.maxDemoAmount,
+      tokenContractsConfigured: Object.keys(settings.tokenContracts || {}).length,
+      recordType: "DEMONSTRATION ONLY — NOT USDT",
+      blockchainSubmission: false,
+      walletBalanceEffect: "none"
+    });
+  } catch (e) { next(e); }
+});
 
 app.post("/api/auth/nonce", authLimiter, async (req, res, next) => {
   try {
@@ -197,12 +243,14 @@ app.post("/api/registry/entries", requireAuth, writeLimiter, async (req, res, ne
     const recipient = req.body?.recipientAddress;
     const amount = req.body?.demoAmount;
     const duration = Number(req.body?.durationSeconds);
-    if (!REGISTRY_NETWORKS.has(network)) return res.status(400).json({ error: "Choose a supported network." });
+    const { settings } = await getPlatformSettings();
+    if (!(settings.enabledNetworks || []).includes(network)) return res.status(400).json({ error: "This network is currently disabled by the administrator." });
     if (!validRegistryRecipient(network, recipient)) return res.status(400).json({ error: "Recipient address format does not match the selected network." });
     if (typeof amount !== "string" || !/^(?=.*[1-9])\d{1,12}(?:\.\d{1,6})?$/.test(amount)) {
       return res.status(400).json({ error: "Enter a positive demonstration amount with up to six decimal places." });
     }
-    if (!REGISTRY_DURATIONS.has(duration)) return res.status(400).json({ error: "Choose a supported visibility duration." });
+    if (Number(amount) > Number(settings.maxDemoAmount)) return res.status(400).json({ error: "Amount exceeds the administrator-configured demonstration limit." });
+    if (!(settings.allowedDurationsSeconds || []).includes(duration)) return res.status(400).json({ error: "This visibility duration is disabled by the administrator." });
     let commitment = null;
     let encryptedSalt = null;
     if (process.env.VEXACHAIN_COMMITMENTS_ENABLED === "true") {
@@ -367,6 +415,29 @@ app.get("/api/admin/overview", requireAdmin, async (_, res, next) => {
       walletBalanceEffect: "none",
       updatedAt: new Date().toISOString()
     });
+  } catch (e) { next(e); }
+});
+
+app.get("/api/admin/settings", requireAdmin, async (_, res, next) => {
+  try {
+    const row = await getPlatformSettings();
+    res.json({ settings: row.settings, updatedBy: row.updated_by, updatedAt: row.updated_at, supportedNetworks: [...REGISTRY_NETWORKS], supportedDurationsSeconds: [...REGISTRY_DURATIONS], tokenContractsAreMetadataOnly: true });
+  } catch (e) { next(e); }
+});
+app.put("/api/admin/settings", requireAdmin, writeLimiter, async (req, res, next) => {
+  try {
+    const settings = req.body?.settings;
+    const validationError = validatePlatformSettings(settings);
+    if (validationError) return res.status(400).json({ error: validationError });
+    const saved = await pool.query(
+      "INSERT INTO platform_settings(id,settings,updated_by,updated_at) VALUES(1,$1::jsonb,$2,NOW()) ON CONFLICT(id) DO UPDATE SET settings=EXCLUDED.settings,updated_by=EXCLUDED.updated_by,updated_at=NOW() RETURNING settings,updated_by,updated_at",
+      [JSON.stringify(settings), String(req.identity.sub)]
+    );
+    await pool.query(
+      "INSERT INTO admin_audit_logs(action,actor,details,ip_address) VALUES($1,$2,$3::jsonb,$4)",
+      ["admin.settings_updated", String(req.identity.sub), JSON.stringify({ enabledNetworks: settings.enabledNetworks, allowedDurationsSeconds: settings.allowedDurationsSeconds, maxDemoAmount: settings.maxDemoAmount, tokenContractMetadataCount: Object.keys(settings.tokenContracts).length }), req.ip]
+    );
+    res.json({ settings: saved.rows[0].settings, updatedBy: saved.rows[0].updated_by, updatedAt: saved.rows[0].updated_at, tokenContractsAreMetadataOnly: true });
   } catch (e) { next(e); }
 });
 
