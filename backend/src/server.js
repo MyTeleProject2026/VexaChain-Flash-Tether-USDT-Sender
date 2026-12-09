@@ -10,6 +10,7 @@ import { getAddress, verifyMessage, isHexString } from "ethers";
 import { createRecordCommitment, encryptRecordSalt, loadRecordEncryptionKey, decryptRecordSalt } from "./record-commitment.js";
 import { Contract, JsonRpcProvider } from "ethers";
 import { REGISTRY_ABI, verifyRegistryAnchor } from "./registry-receipt.js";
+import { validateRecipientAddress, publicNetworkCapabilities } from "./network-adapters.js";
 
 const { Pool } = pg;
 const app = express();
@@ -117,8 +118,7 @@ function validAddress(value) {
 }
 function validRegistryRecipient(network, value) {
   if (typeof value !== "string" || value.length > 128) return false;
-  if (network === "tron") return /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(value);
-  return /^0x[0-9a-fA-F]{40}$/.test(value);
+  return validateRecipientAddress(network, value).valid;
 }
 
 app.get("/health", async (_, res) => {
@@ -132,7 +132,7 @@ app.get("/health", async (_, res) => {
 
 app.get("/api/public/config", (_, res) => res.json({
   mode: "temporary-visibility-registry",
-  networks: ["ethereum", "bsc", "tron", "polygon", "arbitrum", "base"],
+  networks: publicNetworkCapabilities(),
   durationsSeconds: [...REGISTRY_DURATIONS],
   recordType: "DEMONSTRATION ONLY — NOT USDT",
   blockchainSubmission: false,
