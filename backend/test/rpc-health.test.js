@@ -13,9 +13,10 @@ test("RPC health rejects non-HTTPS endpoints", async () => {
   assert.equal(result.status, "invalid_configuration");
 });
 
-test("RPC health rejects unsupported networks", async () => {
+test("TRON RPC health reports a missing Mainnet endpoint without network access", async () => {
   const result = await probeTronMainnet({});
-  assert.equal(result.status, "unsupported");
+  assert.equal(result.network, "tron");
+  assert.equal(result.status, "not_configured");
 });
 
 test("health catalog reports all configured EVM mainnets", async () => {
