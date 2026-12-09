@@ -11,6 +11,7 @@ import { createRecordCommitment, encryptRecordSalt, loadRecordEncryptionKey, dec
 import { Contract, JsonRpcProvider } from "ethers";
 import { REGISTRY_ABI, verifyRegistryAnchor } from "./registry-receipt.js";
 import { validateRecipientAddress, publicNetworkCapabilities } from "./network-adapters.js";
+import { getMainnetRpcHealth } from "./rpc-health.js";
 
 const { Pool } = pg;
 const app = express();
@@ -414,6 +415,19 @@ app.get("/api/admin/overview", requireAdmin, async (_, res, next) => {
       blockchainSubmission: false,
       walletBalanceEffect: "none",
       updatedAt: new Date().toISOString()
+    });
+  } catch (e) { next(e); }
+});
+
+app.get("/api/admin/network-health", requireAdmin, async (_, res, next) => {
+  try {
+    const networks = await getMainnetRpcHealth();
+    res.json({
+      networks,
+      scope: "read-only RPC connectivity and chain identity checks",
+      transactionSubmission: false,
+      tokenBalanceEffect: "none",
+      note: "RPC health does not verify token ownership, token contract authenticity, or recipient settlement."
     });
   } catch (e) { next(e); }
 });
