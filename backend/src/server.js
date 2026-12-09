@@ -12,6 +12,7 @@ import { Contract, JsonRpcProvider } from "ethers";
 import { REGISTRY_ABI, verifyRegistryAnchor } from "./registry-receipt.js";
 import { validateRecipientAddress, publicNetworkCapabilities } from "./network-adapters.js";
 import { getMainnetRpcHealth } from "./rpc-health.js";
+import { getOfficialUsdtReferences } from "./official-token-registry.js";
 
 const { Pool } = pg;
 const app = express();
@@ -417,6 +418,17 @@ app.get("/api/admin/overview", requireAdmin, async (_, res, next) => {
       updatedAt: new Date().toISOString()
     });
   } catch (e) { next(e); }
+});
+
+app.get("/api/admin/token-registry", requireAdmin, async (_, res) => {
+  res.json({
+    assets: getOfficialUsdtReferences(),
+    source: "Tether supported-protocols documentation",
+    sourceUrl: "https://tether.to/en/supported-protocols/",
+    purpose: "issuer identity/reference metadata",
+    transactionSubmission: false,
+    walletBalanceEffect: "none"
+  });
 });
 
 app.get("/api/admin/network-health", requireAdmin, async (_, res, next) => {
