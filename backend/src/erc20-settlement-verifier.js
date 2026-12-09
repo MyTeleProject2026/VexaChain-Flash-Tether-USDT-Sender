@@ -14,6 +14,7 @@ export async function verifyErc20Transfer({
   provider,
   chainId,
   trustedTokenAddress,
+  expectedSender,
   expectedRecipient,
   expectedAmount,
   decimals,
@@ -27,6 +28,7 @@ export async function verifyErc20Transfer({
   if (typeof expectedAmount !== "string" || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(expectedAmount)) throw new Error("Invalid expected token amount.");
 
   const token = getAddress(trustedTokenAddress);
+  const sender = getAddress(expectedSender);
   const recipient = getAddress(expectedRecipient);
   const expectedValue = parseUnits(expectedAmount, decimals);
   const network = await provider.getNetwork();
@@ -52,14 +54,15 @@ export async function verifyErc20Transfer({
       return [];
     }
   });
-  const matching = transfers.filter(event => event.to === recipient && event.value === expectedValue);
-  if (matching.length !== 1) throw new Error("Receipt does not contain exactly one matching transfer from the trusted token contract.");
+  const matching = transfers.filter(event => event.from === sender && event.to === recipient && event.value === expectedValue);
+  if (matching.length !== 1) throw new Error("Receipt does not contain exactly one matching transfer from the authenticated sender through the trusted token contract.");
 
   return {
     verified: true,
     transactionHash: tx.hash,
     chainId,
     tokenAddress: token,
+    sender,
     recipient,
     amount: expectedAmount,
     decimals,
