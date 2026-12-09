@@ -25,6 +25,11 @@ export default function Registry({ account, session, walletProvider, toast }) {
   const [error, setError] = useState("");
   const [anchorBusy, setAnchorBusy] = useState("");
   const [anchorHashes, setAnchorHashes] = useState({});
+  const [settlementTxHash, setSettlementTxHash] = useState("");
+  const [settlementRecipient, setSettlementRecipient] = useState("");
+  const [settlementAmount, setSettlementAmount] = useState("");
+  const [settlements, setSettlements] = useState([]);
+  const [settlementBusy, setSettlementBusy] = useState(false);
 
   const loadEntries = useCallback(async () => {
     if (!session) { setEntries([]); return; }
@@ -62,6 +67,36 @@ export default function Registry({ account, session, walletProvider, toast }) {
     finally { setBusy(false); }
   }
 
+
+  const loadSettlements = useCallback(async () => {
+    if (!session) { setSettlements([]); return; }
+    try {
+      const response = await fetch(API + "/api/settlements", { headers: { Authorization: "Bearer " + session } });
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || "Could not load settlement history.");
+      setSettlements(result.settlements || []);
+    } catch (e) { setError(e.message || "Could not load settlement history."); }
+  }, [session]);
+  useEffect(() => { loadSettlements(); }, [loadSettlements]);
+
+  async function verifyExistingSettlement(event) {
+    event.preventDefault();
+    if (!session || !account) { toast("Connect the Ethereum wallet that sent the transfer.", "error"); return; }
+    setSettlementBusy(true);
+    try {
+      const response = await fetch(API + "/api/settlements/verify-ethereum-usdt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + session },
+        body: JSON.stringify({ transactionHash: settlementTxHash.trim(), recipientAddress: settlementRecipient.trim(), amount: settlementAmount.trim() })
+      });
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || "The transfer could not be verified.");
+      setSettlementTxHash(""); setSettlementRecipient(""); setSettlementAmount("");
+      toast("Existing Ethereum Mainnet USDt transfer verified and recorded. No new transaction was submitted.", "success");
+      await loadSettlements();
+    } catch (e) { toast(e.message || "Settlement verification failed.", "error"); }
+    finally { setSettlementBusy(false); }
+  }
 
   async function anchorEntry(entry) {
     if (!walletProvider || !account || !session) { toast("Connect the record creator wallet first.", "error"); return; }
@@ -136,6 +171,22 @@ export default function Registry({ account, session, walletProvider, toast }) {
       <button className="yellow full" type="submit" disabled={busy||!session||!recipientAddress.trim()||!demoAmount}>{busy?"Creating record…":"Create temporary record"}</button>
     </form>
     <p className="fine"><Clock3 size={14}/> Expiry applies to the VexaChain record and registry anchor only. Blockchain history and external wallet balances are unaffected. Anchoring publishes only a salted commitment and requires Ethereum Mainnet gas.</p>
+    <div className="registry-history">
+      <div className="between"><h3>Verify an existing Ethereum USDt transfer</h3></div>
+      <div className="registry-warning"><ShieldAlert size={18}/><span>This verifies a transfer that has already occurred on Ethereum Mainnet. Your connected wallet must be the transaction sender. VexaChain will not submit a transfer, create USDt, or change a wallet balance.</span></div>
+      <form onSubmit={verifyExistingSettlement}>
+        <label>Ethereum transaction hash</label>
+        <input value={settlementTxHash} onChange={e=>setSettlementTxHash(e.target.value)} placeholder="0x…" autoComplete="off" spellCheck="false"/>
+        <label>Recipient address</label>
+        <input value={settlementRecipient} onChange={e=>setSettlementRecipient(e.target.value)} placeholder="0x…" autoComplete="off" spellCheck="false"/>
+        <label>Actual USDt amount</label>
+        <input value={settlementAmount} onChange={e=>setSettlementAmount(e.target.value)} placeholder="10.00" inputMode="decimal"/>
+        <button className="connect" type="submit" disabled={settlementBusy||!session||!settlementTxHash.trim()||!settlementRecipient.trim()||!settlementAmount.trim()}>{settlementBusy?"Verifying…":"Verify existing settlement"}</button>
+      </form>
+      <div className="between"><h3>Verified external settlements</h3><button className="connect" type="button" onClick={loadSettlements}>Refresh</button></div>
+      {settlements.length===0?<div className="empty">No verified external settlements recorded for this wallet.</div>
+        :<div className="activity-list">{settlements.map(item=><div className="activity-row" key={item.id}><div><b>{item.amount} USDt · Ethereum Mainnet</b><small>{item.sender_address.slice(0,12)}… → {item.recipient_address.slice(0,12)}…</small><small>{item.confirmations} confirmations · {formatDate(item.verified_at)}</small><small><a href={"https://etherscan.io/tx/"+item.tx_hash} target="_blank" rel="noreferrer">View transaction <ExternalLink size={12}/></a></small></div><span className="registry-verified"><CheckCircle2 size={14}/> Verified</span></div>)}</div>}
+    </div>
     <div className="registry-history">
       <div className="between"><h3>My records</h3><button className="connect" type="button" onClick={loadEntries} disabled={loading}><RefreshCw size={14}/> Refresh</button></div>
       {!session?<div className="empty">Connect your wallet to view your records.</div>
