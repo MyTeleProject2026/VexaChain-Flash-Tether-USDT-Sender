@@ -50,7 +50,7 @@ export async function probeEvmMainnet(network, env = process.env) {
 }
 
 
-async function probeTronMainnet(env = process.env) {
+export async function probeTronMainnet(env = process.env) {
   const endpoint = env.TRON_MAINNET_RPC_URL;
   if (!endpoint) return { network: "tron", status: "not_configured" };
   let parsed;
