@@ -14,6 +14,7 @@ import { validateRecipientAddress, publicNetworkCapabilities } from "./network-a
 import { getMainnetRpcHealth } from "./rpc-health.js";
 import { getOfficialUsdtReferences, OFFICIAL_USDT_REFERENCES } from "./official-token-registry.js";
 import { verifyErc20Transfer } from "./erc20-settlement-verifier.js";
+import { isValidTronAddress, recoverTronMessageAddress } from "./tron-auth.js";
 
 const { Pool } = pg;
 const app = express();
@@ -245,6 +246,55 @@ app.post("/api/auth/verify", authLimiter, async (req, res, next) => {
       [address]
     );
     res.json({ token: issueToken({ sub: String(result.rows[0].id), wallet: address, role: "user" }), user: result.rows[0] });
+  } catch (e) { next(e); }
+});
+
+
+app.post("/api/auth/tron/nonce", authLimiter, async (req, res, next) => {
+  try {
+    const address = req.body?.address;
+    if (!isValidTronAddress(address)) return res.status(400).json({ error: "Valid TRON Mainnet wallet address required for sign-in." });
+    const nonce = randomBytes(24).toString("hex");
+    await pool.query("DELETE FROM wallet_nonces WHERE expires_at <= NOW()");
+    await pool.query(
+      "INSERT INTO wallet_nonces(wallet_address,nonce,expires_at) VALUES($1,$2,NOW()+INTERVAL '10 minutes') ON CONFLICT(wallet_address) DO UPDATE SET nonce=EXCLUDED.nonce,expires_at=EXCLUDED.expires_at",
+      [address, nonce]
+    );
+    const message = `VexaChain TRON registry sign-in
+Wallet: ${address}
+Nonce: ${nonce}
+Purpose: Authenticate to verify existing TRON USDt transfers and manage VexaChain demonstration records only. No token transfer, approval, or blockchain transaction is being requested.`;
+    res.json({ nonce, message, network: "tron-mainnet", signing: "TIP-191 message only; no transaction or fee" });
+  } catch (e) { next(e); }
+});
+
+app.post("/api/auth/tron/verify", authLimiter, async (req, res, next) => {
+  try {
+    const address = req.body?.address;
+    const signature = req.body?.signature;
+    const message = req.body?.message;
+    if (!isValidTronAddress(address) || typeof signature !== "string" || typeof message !== "string") {
+      return res.status(400).json({ error: "Valid TRON address, message and signature are required." });
+    }
+    const row = await pool.query(
+      "DELETE FROM wallet_nonces WHERE wallet_address=$1 AND expires_at>NOW() RETURNING nonce",
+      [address]
+    );
+    if (!row.rowCount) return res.status(401).json({ error: "TRON sign-in challenge expired or already used. Request a new one." });
+    const expected = `VexaChain TRON registry sign-in
+Wallet: ${address}
+Nonce: ${row.rows[0].nonce}
+Purpose: Authenticate to verify existing TRON USDt transfers and manage VexaChain demonstration records only. No token transfer, approval, or blockchain transaction is being requested.`;
+    if (message !== expected) return res.status(401).json({ error: "TRON sign-in message does not match the server challenge." });
+    let recovered;
+    try { recovered = recoverTronMessageAddress(expected, signature); }
+    catch { return res.status(401).json({ error: "TRON wallet signature could not be verified. Request a new challenge." }); }
+    if (recovered !== address) return res.status(401).json({ error: "TRON signature does not match the requested wallet." });
+    const result = await pool.query(
+      "INSERT INTO users(wallet_address) VALUES($1) ON CONFLICT(wallet_address) DO UPDATE SET last_seen_at=NOW() RETURNING id,wallet_address,created_at",
+      [address]
+    );
+    res.json({ token: issueToken({ sub: String(result.rows[0].id), wallet: address, role: "user", chain: "tron" }), user: result.rows[0], network: "tron-mainnet" });
   } catch (e) { next(e); }
 });
 
