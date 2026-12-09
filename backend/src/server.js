@@ -82,7 +82,7 @@ async function initialize() {
 
 async function reconcileExpiredRecords() {
   const result = await pool.query(
-    "WITH expired AS (
+    `WITH expired AS (
       UPDATE registry_entries
       SET status = 'expired'
       WHERE expires_at <= NOW() AND status IN ('awaiting_anchor', 'anchored')
@@ -93,7 +93,7 @@ async function reconcileExpiredRecords() {
         jsonb_build_object('entryId', id, 'userId', user_id, 'network', network,
           'expiredAt', expires_at, 'anchorVerified', anchor_tx_hash IS NOT NULL)
       FROM expired RETURNING id
-    ) SELECT COUNT(*)::int AS count FROM expired"
+     ) SELECT COUNT(*)::int AS count FROM expired`
   );
   return result.rows[0]?.count ?? 0;
 }
