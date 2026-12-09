@@ -26,7 +26,7 @@ test("TRON addresses require valid Base58Check checksum and network prefix", () 
   const valid = validateRecipientAddress("tron", "TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj");
   assert.equal(valid.valid, true);
   assert.equal(valid.validation, "base58check");
-  assert.equal(validateRecipientAddress("tron", "TTWTMq3jRedLJ8paJLCKvFTgkteSNdSiEy").valid, false);
+  assert.equal(validateRecipientAddress("tron", "TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdi").valid, false);
   assert.equal(validateRecipientAddress("tron", "1111111111111111111111111111111111").valid, false);
 });
 
