@@ -31,7 +31,7 @@ export async function probeEvmMainnet(network, env = process.env) {
   const expectedChainId = CHAIN_IDS[network];
   const envName = RPC_ENV[network];
   if (!expectedChainId || !envName) return { network, status: "unsupported" };
-  const endpoint = env[envName];
+  const endpoint = env[envName] || (network === "ethereum" ? env.ETHEREUM_RPC_URL : undefined);
   if (!endpoint) return { network, status: "not_configured", expectedChainId };
   let parsed;
   try { parsed = new URL(endpoint); } catch { return { network, status: "invalid_configuration", expectedChainId }; }
