@@ -45,6 +45,7 @@ export function verifyTrc20TransferInfo({
   transactionInfo,
   expectedTxId,
   trustedTokenAddress,
+  expectedSender,
   expectedRecipient,
   expectedAmount,
   decimals = 6,
@@ -65,6 +66,7 @@ export function verifyTrc20TransferInfo({
   if (confirmations < minimumConfirmations) throw new Error("TRON transaction has insufficient confirmations.");
 
   const tokenHex = base58CheckToHex(trustedTokenAddress);
+  const senderHex = base58CheckToHex(expectedSender);
   const recipientHex = base58CheckToHex(expectedRecipient);
   const expectedValue = parseUnits(expectedAmount, decimals);
   const logs = Array.isArray(transactionInfo.log) ? transactionInfo.log : [];
@@ -73,7 +75,9 @@ export function verifyTrc20TransferInfo({
     const address = normalizeTronHex(log.address);
     if (address !== tokenHex || !Array.isArray(log.topics) || log.topics.length < 3) continue;
     if (String(log.topics[0]).toLowerCase() !== TRANSFER_TOPIC) continue;
+    const fromTopic = String(log.topics[1]).replace(/^0x/i, "").toLowerCase();
     const toTopic = String(log.topics[2]).replace(/^0x/i, "").toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(fromTopic) || ("41" + fromTopic.slice(-40)) !== senderHex) continue;
     if (!/^[0-9a-f]{64}$/.test(toTopic) || ("41" + toTopic.slice(-40)) !== recipientHex) continue;
     const data = String(log.data || "").replace(/^0x/i, "");
     if (!/^[0-9a-f]{64}$/i.test(data)) continue;
@@ -86,6 +90,7 @@ export function verifyTrc20TransferInfo({
     transactionHash: expectedTxId.toLowerCase(),
     network: "tron",
     tokenAddress: trustedTokenAddress,
+    sender: expectedSender,
     recipient: expectedRecipient,
     amount: expectedAmount,
     decimals,
