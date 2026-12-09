@@ -72,7 +72,7 @@ async function initialize() {
     CREATE TABLE IF NOT EXISTS settlement_verifications (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id BIGINT NOT NULL REFERENCES users(id),
-      network VARCHAR(32) NOT NULL CHECK (network IN ('ethereum')),
+      network VARCHAR(32) NOT NULL CHECK (network IN ('ethereum','tron')),
       tx_hash VARCHAR(66) NOT NULL,
       sender_address VARCHAR(42) NOT NULL,
       recipient_address VARCHAR(42) NOT NULL,
@@ -81,11 +81,15 @@ async function initialize() {
       token_decimals SMALLINT NOT NULL CHECK (token_decimals BETWEEN 0 AND 36),
       block_number BIGINT NOT NULL,
       confirmations INTEGER NOT NULL CHECK (confirmations >= 1),
-      verification VARCHAR(64) NOT NULL CHECK (verification = 'confirmed_erc20_transfer_event'),
+      verification VARCHAR(64) NOT NULL CHECK (verification IN ('confirmed_erc20_transfer_event','confirmed_trc20_transfer_event')),
       verified_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       UNIQUE(network, tx_hash)
     );
+    ALTER TABLE settlement_verifications DROP CONSTRAINT IF EXISTS settlement_verifications_network_check;
+    ALTER TABLE settlement_verifications ADD CONSTRAINT settlement_verifications_network_check CHECK (network IN ('ethereum','tron'));
+    ALTER TABLE settlement_verifications DROP CONSTRAINT IF EXISTS settlement_verifications_verification_check;
+    ALTER TABLE settlement_verifications ADD CONSTRAINT settlement_verifications_verification_check CHECK (verification IN ('confirmed_erc20_transfer_event','confirmed_trc20_transfer_event'));
     CREATE INDEX IF NOT EXISTS settlement_verifications_user_created_idx ON settlement_verifications(user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS registry_entries_user_created_idx ON registry_entries(user_id, created_at DESC);
     CREATE UNIQUE INDEX IF NOT EXISTS registry_entries_anchor_tx_hash_unique ON registry_entries(anchor_tx_hash) WHERE anchor_tx_hash IS NOT NULL;
@@ -488,6 +492,83 @@ app.post("/api/settlements/verify-ethereum-usdt", requireAuth, writeLimiter, asy
     const { user_id, ...settlement } = existing.rows[0];
     return res.json({ settlement, duplicate: true, walletBalanceEffect: "actual_on_chain_transfer_only" });
   } catch (e) { next(e); }
+});
+
+
+app.post("/api/settlements/verify-tron-usdt", requireAuth, writeLimiter, async (req, res, next) => {
+  try {
+    if (req.identity.role !== "user" || req.identity.chain !== "tron") {
+      return res.status(403).json({ error: "Sign in with your TRON wallet to verify a TRON USDt settlement." });
+    }
+    const transactionHash = String(req.body?.transactionHash || "").trim();
+    const recipientAddress = req.body?.recipientAddress;
+    const amount = String(req.body?.amount ?? "").trim();
+    if (!/^[0-9a-f]{64}$/i.test(transactionHash)) return res.status(400).json({ error: "A 64-character TRON transaction ID is required." });
+    if (!isValidTronAddress(recipientAddress)) return res.status(400).json({ error: "Valid TRON recipient address required." });
+    if (!/^(?=.*[1-9])\d{1,24}(?:\.\d{1,6})?$/.test(amount)) return res.status(400).json({ error: "Enter a positive USDt amount with up to six decimal places." });
+
+    const user = await pool.query("SELECT wallet_address FROM users WHERE id=$1", [req.identity.sub]);
+    if (!user.rowCount || !isValidTronAddress(user.rows[0].wallet_address) || user.rows[0].wallet_address !== req.identity.wallet) {
+      return res.status(403).json({ error: "Authenticated TRON wallet does not match the sender account." });
+    }
+    const reference = OFFICIAL_USDT_REFERENCES.find(item => item.network === "tron" && item.verification === "issuer_published");
+    if (!reference?.contractAddress) return res.status(503).json({ error: "Official TRON USDt contract reference is not configured." });
+    const rpcUrl = process.env.TRON_MAINNET_RPC_URL;
+    if (!rpcUrl) return res.status(503).json({ error: "TRON Mainnet RPC is not configured. No transaction has been submitted." });
+    let endpoint;
+    try { endpoint = new URL(rpcUrl); } catch { return res.status(503).json({ error: "TRON Mainnet RPC configuration is invalid." }); }
+    if (endpoint.protocol !== "https:") return res.status(503).json({ error: "TRON Mainnet RPC must use HTTPS." });
+
+    const requestRpc = (path, body) => fetch(new URL(path, endpoint), {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(process.env.TRON_MAINNET_RPC_API_KEY ? { "TRON-PRO-API-KEY": process.env.TRON_MAINNET_RPC_API_KEY } : {})
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000)
+    });
+    const [infoResponse, blockResponse] = await Promise.all([
+      requestRpc("/wallet/gettransactioninfobyid", { value: transactionHash }),
+      requestRpc("/wallet/getnowblock", {})
+    ]);
+    if (!infoResponse.ok || !blockResponse.ok) throw new Error("TRON Mainnet RPC request failed.");
+    const [transactionInfo, blockInfo] = await Promise.all([infoResponse.json(), blockResponse.json()]);
+    const currentBlock = blockInfo?.block_header?.raw_data?.number;
+    const verified = verifyTrc20TransferInfo({
+      transactionInfo,
+      expectedTxId: transactionHash,
+      trustedTokenAddress: reference.contractAddress,
+      expectedSender: user.rows[0].wallet_address,
+      expectedRecipient: recipientAddress,
+      expectedAmount: amount,
+      decimals: reference.decimals,
+      minimumConfirmations: 20,
+      currentBlock
+    });
+    const inserted = await pool.query(
+      `INSERT INTO settlement_verifications(user_id,network,tx_hash,sender_address,recipient_address,token_address,amount,token_decimals,block_number,confirmations,verification)
+       VALUES($1,'tron',$2,$3,$4,$5,$6,$7,$8,$9,$10)
+       ON CONFLICT(network,tx_hash) DO NOTHING
+       RETURNING id,network,tx_hash,sender_address,recipient_address,token_address,amount::text,token_decimals,block_number,confirmations,verification,verified_at`,
+      [req.identity.sub, verified.transactionHash, verified.sender, verified.recipient, verified.tokenAddress, verified.amount, verified.decimals, verified.blockNumber, verified.confirmations, verified.verification]
+    );
+    if (inserted.rowCount) return res.status(201).json({ settlement: inserted.rows[0], duplicate: false, walletBalanceEffect: "actual_on_chain_transfer_only" });
+    const existing = await pool.query(
+      "SELECT id,user_id,network,tx_hash,sender_address,recipient_address,token_address,amount::text,token_decimals,block_number,confirmations,verification,verified_at FROM settlement_verifications WHERE network='tron' AND tx_hash=$1",
+      [verified.transactionHash]
+    );
+    if (!existing.rowCount || String(existing.rows[0].user_id) !== String(req.identity.sub)) {
+      return res.status(409).json({ error: "This transaction is already associated with another account." });
+    }
+    const { user_id, ...settlement } = existing.rows[0];
+    return res.json({ settlement, duplicate: true, walletBalanceEffect: "actual_on_chain_transfer_only" });
+  } catch (e) {
+    res.status(422).json({
+      error: "The transaction could not be verified as a confirmed TRON USDt transfer from your authenticated wallet.",
+      detail: String(e.message || "verification_failed")
+    });
+  }
 });
 
 app.get("/api/registry/entries", requireAuth, async (req, res, next) => {
