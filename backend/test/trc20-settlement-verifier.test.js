@@ -41,7 +41,7 @@ test("rejects a mismatched transaction id",()=>{
   assert.throws(()=>verifyTrc20TransferInfo({...fixture(),expectedTxId:"cd".repeat(32)}),/does not match/);
 });
 test("rejects a failed transaction",()=>{
-  assert.throws(()=>verifyTrc20TransferInfo(fixture({result:"FAILED"})),/not successful/);
+  assert.throws(()=>verifyTrc20TransferInfo(fixture({result:"FAILED"})),/execution failed|not successful/);
 });
 test("rejects an incorrect recipient",()=>{
   assert.throws(()=>verifyTrc20TransferInfo(fixture({to:"0".repeat(24)+"33".repeat(20)})),/matching Transfer event/);
