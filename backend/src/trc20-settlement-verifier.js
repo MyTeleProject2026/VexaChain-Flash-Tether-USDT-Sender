@@ -58,6 +58,7 @@ export function verifyTrc20TransferInfo({
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) throw new Error("Invalid token decimals.");
   if (!Number.isInteger(minimumConfirmations) || minimumConfirmations < 1) throw new Error("Invalid confirmation threshold.");
   if (!Number.isSafeInteger(currentBlock) || currentBlock < 1) throw new Error("A trusted current TRON block height is required.");
+  if (transactionInfo.result === "FAILED") throw new Error("TRON transaction execution failed.");
   const receipt = transactionInfo.receipt || {};
   if (receipt.result !== "SUCCESS") throw new Error("TRON transaction execution failed or is not successful.");
   const blockNumber = Number(transactionInfo.blockNumber);
