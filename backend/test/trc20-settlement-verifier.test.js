@@ -24,7 +24,7 @@ const topicAddress = "0".repeat(24) + "22".repeat(20);
 function fixture({ to=topicAddress, amount=parseUnits("12.5",6), result="SUCCESS", block=100, current=125 }={}) {
   return {
     transactionInfo: {
-      id: txid, blockNumber:block, receipt:{result},
+      id: txid, blockNumber:block, result: result === "FAILED" ? "FAILED" : "SUCCESS", receipt:{result},
       log:[{address:"41" + "11".repeat(20),topics:[id("Transfer(address,address,uint256)"),senderTopic,to],data:amount.toString(16).padStart(64,"0")}]
     },
     expectedTxId:txid, trustedTokenAddress:token, expectedSender:sender, expectedRecipient:recipient,
