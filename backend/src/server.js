@@ -529,8 +529,8 @@ app.post("/api/settlements/verify-tron-usdt", requireAuth, writeLimiter, async (
       signal: AbortSignal.timeout(10000)
     });
     const [infoResponse, blockResponse] = await Promise.all([
-      requestRpc("/wallet/gettransactioninfobyid", { value: transactionHash }),
-      requestRpc("/wallet/getnowblock", {})
+      requestRpc("/walletsolidity/gettransactioninfobyid", { value: transactionHash }),
+      requestRpc("/walletsolidity/getnowblock", {})
     ]);
     if (!infoResponse.ok || !blockResponse.ok) throw new Error("TRON Mainnet RPC request failed.");
     const [transactionInfo, blockInfo] = await Promise.all([infoResponse.json(), blockResponse.json()]);
