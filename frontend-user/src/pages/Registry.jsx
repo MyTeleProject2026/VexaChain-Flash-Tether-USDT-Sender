@@ -36,36 +36,42 @@ export default function Registry({ account, session, walletProvider, tronAccount
   const [tronSettlements, setTronSettlements] = useState([]);
   const [tronSettlementBusy, setTronSettlementBusy] = useState(false);
 
+  const activeSession = network === "tron" ? tronSession : session;
   const loadEntries = useCallback(async () => {
-    if (!session) { setEntries([]); return; }
+    if (!activeSession) { setEntries([]); return; }
     setLoading(true); setError("");
     try {
-      const response = await fetch(API + "/api/registry/entries", { headers: { Authorization: "Bearer " + session } });
+      const response = await fetch(API + "/api/registry/entries", { headers: { Authorization: "Bearer " + activeSession } });
       const result = await response.json();
       if (!response.ok) throw Error(result.error || "Could not load records.");
       setEntries(result.entries || []);
     } catch (e) { setError(e.message || "Could not load records."); }
     finally { setLoading(false); }
-  }, [session]);
+  }, [activeSession]);
   useEffect(() => { loadEntries(); }, [loadEntries]);
 
   async function submit(event) {
     event.preventDefault();
-    if (!account || !session) { toast("Connect your wallet to manage your VexaChain records.", "error"); return; }
+    const authenticated = network === "tron" ? Boolean(tronAccount && tronSession) : Boolean(account && session);
+    if (!authenticated) {
+      toast(network === "tron" ? "Connect and authenticate TronLink to create a TRON record." : "Connect and authenticate an EVM wallet to create this record.", "error");
+      return;
+    }
     if (!recipientAddress.trim()) { toast("Enter a recipient address.", "error"); return; }
     if (!demoAmount || !/^(?=.*[1-9])\d{1,12}(?:\.\d{1,6})?$/.test(demoAmount)) {
       toast("Enter a positive demonstration quantity with up to six decimal places.", "error"); return;
     }
+    const authorization = network === "tron" ? tronSession : session;
     setBusy(true);
     try {
       const response = await fetch(API + "/api/registry/entries", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + session },
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + authorization },
         body: JSON.stringify({ network, recipientAddress: recipientAddress.trim(), demoAmount, durationSeconds: Number(durationSeconds) })
       });
       const result = await response.json();
       if (!response.ok) throw Error(result.error || "Could not create record.");
-      toast(result.entry?.commitment_hash ? "Private commitment prepared. No token transfer was made." : "Temporary VexaChain record created. Commitment preparation is not enabled.", "success");
+      toast(result.entry?.commitment_hash ? "Private commitment prepared. No token transfer was made." : "Temporary VexaChain record created. This is an application record, not an external USDT deposit.", "success");
       setRecipientAddress(""); setDemoAmount("");
       await loadEntries();
     } catch (e) { toast(e.message || "Could not create record.", "error"); }
@@ -204,7 +210,7 @@ export default function Registry({ account, session, walletProvider, tronAccount
       <input value={demoAmount} onChange={e=>setDemoAmount(e.target.value)} placeholder="100.00" inputMode="decimal"/>
       <label>Record visibility duration</label>
       <select value={durationSeconds} onChange={e=>setDurationSeconds(e.target.value)}>{DURATIONS.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>
-      <button className="yellow full" type="submit" disabled={busy||!session||!recipientAddress.trim()||!demoAmount}>{busy?"Creating record…":"Create temporary record"}</button>
+      <button className="yellow full" type="submit" disabled={busy||!activeSession||!(network === "tron" ? tronAccount : account)||!recipientAddress.trim()||!demoAmount}>{busy?"Creating record…":"Create temporary record"}</button>
     </form>
     <p className="fine"><Clock3 size={14}/> Expiry applies to the VexaChain record and registry anchor only. Blockchain history and external wallet balances are unaffected. Anchoring publishes only a salted commitment and requires Ethereum Mainnet gas.</p>
     <div className="registry-history">
