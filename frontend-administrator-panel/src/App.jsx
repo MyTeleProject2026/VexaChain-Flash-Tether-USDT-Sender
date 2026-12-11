@@ -5,7 +5,7 @@ export default function App(){
   const [token,T]=useState(sessionStorage.getItem("adminToken")||"");
   const [user,U]=useState(""); const [pass,P]=useState("");
   const [data,D]=useState(null); const [users,US]=useState([]); const [entries,EN]=useState([]); const [audit,AU]=useState([]); const [settlements,SE]=useState([]);
-  const [tab,TB]=useState("overview"); const [error,E]=useState(""); const [busy,B]=useState(false); const [settings,ST]=useState(null); const [saving,SV]=useState(false); const [health,HE]=useState([]); const [tokenRefs,TR]=useState([]);
+  const [tab,TB]=useState("overview"); const [error,E]=useState(""); const [notice,N]=useState(""); const [busy,B]=useState(false); const [settings,ST]=useState(null); const [saving,SV]=useState(false); const [health,HE]=useState([]); const [tokenRefs,TR]=useState([]);
   async function request(path,t=token){const r=await fetch(api+path,{headers:{Authorization:"Bearer "+t}});const d=await r.json();if(!r.ok)throw Error(d.error||"Request failed.");return d}
   async function load(t=token){
     if(!t)return; B(true);E("");
@@ -27,12 +27,12 @@ export default function App(){
   }
   function logout(){T("");D(null);US([]);EN([]);AU([]);ST(null);sessionStorage.removeItem("adminToken")}
   async function saveSettings(e){
-    e.preventDefault();SV(true);E("");
+    e.preventDefault();SV(true);E("");N("");
     try{
       const r=await fetch(api+"/api/admin/settings",{method:"PUT",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({settings:settings.settings})});
       const d=await r.json();if(!r.ok)throw Error(d.error||"Unable to save settings.");
-      ST(d);E("Settings saved."); 
-    }catch(e){E(e.message)}finally{SV(false)}
+      ST(d);N("Settings saved successfully.");
+    }catch(e){E(e.message);N("")}finally{SV(false)}
   }
   function patchSettings(patch){ST(current=>({...current,settings:{...current.settings,...patch}}))}
   const networks=[["ethereum","Ethereum"],["bsc","BNB Smart Chain"],["tron","TRON"],["polygon","Polygon"],["arbitrum","Arbitrum One"],["base","Base"]];
@@ -49,7 +49,7 @@ export default function App(){
         <input autoComplete="username" value={user} onChange={e=>U(e.target.value)} placeholder="Username"/>
         <input autoComplete="current-password" type="password" value={pass} onChange={e=>P(e.target.value)} placeholder="Password"/>
         <button disabled={!user||!pass||busy}>{busy?"Signing in…":"Sign in securely"}</button>{error&&<p className="error">{error}</p>}</form>
-      :<>{error&&<p className="error">{error}</p>}<div className="row"><p className="muted">VexaChain records only · no token transfers</p><button onClick={()=>load()} disabled={busy}><RefreshCw/> Refresh</button></div>
+      :<>{error&&<p className="error">{error}</p>}{notice&&<p className="success">{notice}</p>}<div className="row"><p className="muted">VexaChain records only · no token transfers</p><button onClick={()=>load()} disabled={busy}><RefreshCw/> Refresh</button></div>
         {tab==="overview"?<><section className="cards">{[["REGISTERED WALLETS",data.registeredWallets],["TOTAL RECORDS",data.totalRecords],["ACTIVE RECORDS",data.activeRecords],["EXPIRED RECORDS",data.expiredRecords]].map(([a,b])=><div className="card" key={a}><small>{a}</small><h2>{b}</h2></div>)}</section>
           <section className="card"><h2>Registry configuration</h2><p>Status: {data.status}</p><p>Recipient networks: {data.networks.join(", ")}</p><p>Blockchain submission: disabled</p><p>External wallet balance effect: none</p><p>Updated: {new Date(data.updatedAt).toLocaleString()}</p></section></>
         :tab==="settlements"?<section className="card"><h2>Verified external settlements</h2><p className="muted">Only independently confirmed on-chain USDt transfers are listed. These are actual transfers, not VexaChain-generated credits. TRON and Ethereum are supported by the current settlement verification API.</p><div className="table-wrap"><table><thead><tr><th>Network</th><th>Transaction</th><th>Sender</th><th>Recipient</th><th>Amount</th><th>Block</th><th>Confirmations</th><th>Verified</th></tr></thead><tbody>{settlements.map(x=><tr key={x.id}><td>{x.network.toUpperCase()}</td><td><a href={(x.network==="tron"?"https://tronscan.org/#/transaction/":"https://etherscan.io/tx/")+encodeURIComponent(x.tx_hash)} target="_blank" rel="noreferrer">{x.tx_hash.slice(0,10)}…</a></td><td>{x.sender_address.slice(0,8)}…</td><td>{x.recipient_address.slice(0,8)}…</td><td>{x.amount} USDt</td><td>{x.block_number}</td><td>{x.confirmations}</td><td>{new Date(x.verified_at).toLocaleString()}</td></tr>)}</tbody></table></div>{settlements.length===0&&<p className="muted">No verified external settlements have been recorded.</p>}</section>
