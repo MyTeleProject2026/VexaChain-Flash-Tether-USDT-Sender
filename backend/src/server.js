@@ -610,11 +610,14 @@ app.post("/api/admin/login", authLimiter, async (req, res) => {
 
 app.get("/api/admin/overview", requireAdmin, async (_, res, next) => {
   try {
+    // Reconcile first so dashboard counts reflect the same persisted lifecycle
+    // state shown by the sender and registry-monitoring endpoints.
+    await reconcileExpiredRecords();
     const [users, totals, active, expired] = await Promise.all([
       pool.query("SELECT COUNT(*)::int AS count FROM users"),
       pool.query("SELECT COUNT(*)::int AS count FROM registry_entries"),
-      pool.query("SELECT COUNT(*)::int AS count FROM registry_entries WHERE expires_at>NOW()"),
-      pool.query("SELECT COUNT(*)::int AS count FROM registry_entries WHERE expires_at<=NOW()")
+      pool.query("SELECT COUNT(*)::int AS count FROM registry_entries WHERE status IN ('awaiting_anchor','anchored') AND expires_at>NOW()"),
+      pool.query("SELECT COUNT(*)::int AS count FROM registry_entries WHERE status='expired'")
     ]);
     res.json({
       status: "operational",
