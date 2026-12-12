@@ -32,6 +32,7 @@ app.use(express.json({ limit: "24kb" }));
 
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 25, standardHeaders: "draft-7", legacyHeaders: false });
 const writeLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 40, standardHeaders: "draft-7", legacyHeaders: false });
+const rpcReadLimiter = rateLimit({ windowMs: 60 * 1000, limit: 30, standardHeaders: "draft-7", legacyHeaders: false });
 const REGISTRY_NETWORKS = new Set(["ethereum", "bsc", "tron", "polygon", "arbitrum", "base"]);
 const REGISTRY_DURATIONS = new Set([3600, 21600, 43200, 86400, 259200, 604800, 2592000]);
 
@@ -236,7 +237,7 @@ app.get("/api/public/token-references", (_, res) => {
   });
 });
 
-app.get("/api/token-balances/ethereum-usdt", requireAuth, async (req, res, next) => {
+app.get("/api/token-balances/ethereum-usdt", requireAuth, rpcReadLimiter, async (req, res, next) => {
   try {
     if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." });
     const wallet = validAddress(req.query.address || req.identity.wallet);
@@ -280,7 +281,7 @@ app.get("/api/token-balances/ethereum-usdt", requireAuth, async (req, res, next)
   }
 });
 
-app.get("/api/token-balances/tron-usdt", requireAuth, async (req, res, next) => {
+app.get("/api/token-balances/tron-usdt", requireAuth, rpcReadLimiter, async (req, res, next) => {
   try {
     if (req.identity.role !== "user" || req.identity.chain !== "tron") {
       return res.status(403).json({ error: "Sign in with your TRON wallet to check a TRON USDt balance." });
