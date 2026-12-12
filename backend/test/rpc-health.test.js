@@ -51,10 +51,14 @@ test("health catalog probes public EVM fallbacks and TronGrid default", async ()
     const chainId = chainIds[new URL(url).hostname];
     return { ok: true, json: async () => ({ result: method === "eth_chainId" ? chainId : "0x1234" }) };
   };
-  const result = await getMainnetRpcHealth({}, async (url, options) => {\n    if (String(url).includes("api.trongrid.io")) return { ok: true, json: async () => ({ block_header: { raw_data: { number: 987 } } }) };\n    return mockFetch(url, options);\n  });
+  const result = await getMainnetRpcHealth({}, async (url, options) => {
+    if (String(url).includes("api.trongrid.io")) return { ok: true, json: async () => ({ block_header: { raw_data: { number: 987 } } }) };
+    return mockFetch(url, options);
+  });
   assert.deepEqual(result.map(item => item.network), ["ethereum", "bsc", "polygon", "arbitrum", "base", "tron"]);
   assert.ok(result.slice(0, 5).every(item => item.status === "healthy"));
-  assert.equal(result[5].status, "healthy");\n  assert.equal(result[5].configurationSource, "trongrid_default");
+  assert.equal(result[5].status, "healthy");
+  assert.equal(result[5].configurationSource, "trongrid_default");
 });
 
 test("TRON health reports unconfigured endpoint without network access", async () => {
