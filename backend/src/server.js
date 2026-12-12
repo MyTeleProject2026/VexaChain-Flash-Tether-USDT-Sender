@@ -720,6 +720,30 @@ app.get("/api/admin/providers", requireAdmin, async (_, res, next) => {
   } catch (e) { next(e); }
 });
 
+app.get("/api/admin/providers/capabilities", requireAdmin, async (_, res, next) => {
+  try {
+    const result = await pool.query(
+      "SELECT provider_id,display_name,integration_type,supported_networks,enabled,secret_env_var,api_base_url FROM authorized_credit_provider_configs ORDER BY display_name"
+    );
+    res.json({
+      providers: result.rows.map(row => ({
+        providerId: row.provider_id,
+        displayName: row.display_name,
+        integrationType: row.integration_type,
+        supportedNetworks: row.supported_networks,
+        enabled: row.enabled,
+        endpointConfigured: Boolean(row.api_base_url),
+        secretConfigured: Boolean(row.secret_env_var && process.env[row.secret_env_var]),
+        adapterRegistered: false,
+        connectionStatus: "adapter_not_implemented",
+        externalCreditAvailable: false
+      })),
+      capability: "configuration_only",
+      message: "Provider settings are metadata only until a provider-specific, institution-authorized adapter is implemented, credentials are validated server-side, and the provider independently confirms credit status. No external credit is issued by this endpoint."
+    });
+  } catch (e) { next(e); }
+});
+
 app.put("/api/admin/providers/:providerId", requireAdmin, writeLimiter, async (req, res, next) => {
   try {
     const config = normalizeProviderConfig({ ...req.body, providerId: req.params.providerId });
