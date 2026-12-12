@@ -18,6 +18,8 @@ test("normalizes a valid server-side provider configuration", () => {
   assert.deepEqual(result.supportedNetworks, ["ethereum", "tron"]);
   assert.equal(result.enabled, true);
   assert.equal(result.secretEnvVar, "INSTITUTION_CREDIT_API_KEY");
+  const trailingSlash = normalizeProviderConfig({ ...valid, apiBaseUrl: "https://api.example-institution.test/v1/" });
+  assert.equal(trailingSlash.apiBaseUrl, "https://api.example-institution.test/v1");
 });
 
 test("rejects non-HTTPS provider endpoints", () => {
