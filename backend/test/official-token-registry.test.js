@@ -21,6 +21,17 @@ test("networks not listed by issuer are not assigned guessed token contracts", (
   }
 });
 
+test("issuer-listed references include explicit source and six-decimal metadata", () => {
+  const refs = getOfficialUsdtReferences();
+  for (const network of ["ethereum", "tron"]) {
+    const item = refs.find(x => x.network === network);
+    assert.equal(item.issuer, "Tether");
+    assert.equal(item.issuerSource, "https://tether.to/en/supported-protocols/");
+    assert.equal(item.decimals, 6);
+    assert.equal(item.transferEnabled, false);
+  }
+});
+
 test("reference registry never enables token transfers", () => {
   assert.ok(getOfficialUsdtReferences().every(item => item.transferEnabled === false));
 });
