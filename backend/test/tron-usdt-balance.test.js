@@ -27,7 +27,7 @@ test("formats TRON token amounts exactly without floating-point rounding", () =>
   assert.equal(formatTronUnits(0n, 6), "0");
   assert.equal(formatTronUnits(1234567n, 6), "1.234567");
   assert.equal(formatTronUnits(1200000n, 6), "1.2");
-  assert.equal(formatTronUnits(123456789012345678901234567890n, 6), "123456789012345678901234.567890");
+  assert.equal(formatTronUnits(123456789012345678901234567890n, 6), "123456789012345678901234.56789");
 });
 
 test("rejects invalid token amounts and decimal precision", () => {
