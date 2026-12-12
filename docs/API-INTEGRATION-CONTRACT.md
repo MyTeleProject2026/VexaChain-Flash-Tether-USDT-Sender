@@ -62,7 +62,7 @@ All require an administrator bearer token.
 | GET | `/api/admin/network-health` | Read-only RPC health and chain identity checks |
 | GET | `/api/admin/settings` | Read network, duration, amount-limit and metadata settings |
 | PUT | `/api/admin/settings` | Update validated settings; action is audit logged |
-| GET | `/api/admin/users` | Wallet user list |
+| GET | `/api/admin/providers` | Configured provider metadata; no issuance implied |\n| GET | `/api/admin/providers/capabilities` | Explicit provider adapter readiness; currently reports configuration-only until a real adapter is registered |\n| PUT | `/api/admin/providers/:providerId` | Save provider metadata and secret reference; does not connect or issue credit |\n| GET | `/api/admin/users` | Wallet user list |
 | GET | `/api/admin/registry` | Demonstration record monitoring; reconciles expiry |
 | GET | `/api/admin/settlements` | Independently verified on-chain settlements |
 | GET | `/api/admin/audit` | Administrator/system audit log |
@@ -97,3 +97,8 @@ The demonstration registry recognizes Ethereum, BNB Smart Chain, TRON, Polygon, 
 - Keep JWT secrets, database credentials, and provider API credentials in server-side secret storage.
 - Do not put exchange API secrets in browser code or administrator-visible settings responses.
 - No private key is required to configure read-only RPC health checks or verify an already-submitted transaction.
+
+
+## External-credit provider readiness
+
+Provider configuration is not provider integration. The administrator may save an institution's documented API base URL, supported networks and a server-side secret reference. The current backend does not include a concrete institution-specific adapter, so `GET /api/admin/providers/capabilities` reports `adapterRegistered: false`, `connectionStatus: adapter_not_implemented`, and `externalCreditAvailable: false`. This is intentional: no provider credit can be claimed until a documented, authorized adapter is implemented, tested against the institution's sandbox, and verifies the institution's independent credit-status response.
