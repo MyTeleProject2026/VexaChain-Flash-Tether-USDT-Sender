@@ -19,7 +19,7 @@ export function normalizeProviderConfig(input) {
     let url;
     try { url = new URL(input.apiBaseUrl); } catch { throw new TypeError("Provider API URL must be a valid HTTPS URL."); }
     if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) throw new TypeError("Provider API URL must use HTTPS and cannot contain credentials, query parameters or fragments.");
-    apiBaseUrl = url.toString().replace(/\\/$/, "");
+    apiBaseUrl = url.toString().replace(/\/$/, "");
   }
   const secretEnvVar = typeof input.secretEnvVar === "string" ? input.secretEnvVar.trim() : "";
   if (secretEnvVar && !/^[A-Z][A-Z0-9_]{2,127}$/.test(secretEnvVar)) throw new TypeError("Secret environment variable must be an uppercase environment-variable name.");
