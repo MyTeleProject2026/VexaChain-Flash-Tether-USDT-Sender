@@ -279,6 +279,80 @@ app.get("/api/token-balances/ethereum-usdt", requireAuth, async (req, res, next)
   }
 });
 
+app.get("/api/token-balances/tron-usdt", requireAuth, async (req, res, next) => {
+  try {
+    if (req.identity.role !== "user" || req.identity.chain !== "tron") {
+      return res.status(403).json({ error: "Sign in with your TRON wallet to check a TRON USDt balance." });
+    }
+    const wallet = req.query.address || req.identity.wallet;
+    if (!isValidTronAddress(wallet)) return res.status(400).json({ error: "A valid TRON Mainnet wallet address is required." });
+    if (wallet !== req.identity.wallet) return res.status(403).json({ error: "The requested address must match the authenticated TRON wallet." });
+
+    const token = OFFICIAL_USDT_REFERENCES.find(item => item.network === "tron" && item.verification === "issuer_published");
+    if (!token?.contractAddress || token.decimals !== 6) {
+      return res.status(503).json({ error: "The issuer-published TRON USDt reference is unavailable or incomplete." });
+    }
+    const rpcUrl = process.env.TRON_MAINNET_RPC_URL || "https://api.trongrid.io";
+    let endpoint;
+    try { endpoint = new URL(rpcUrl); } catch { return res.status(503).json({ error: "TRON Mainnet RPC configuration is invalid." }); }
+    if (endpoint.protocol !== "https:") return res.status(503).json({ error: "TRON Mainnet RPC must use HTTPS." });
+
+    const callConstant = async (functionSelector, parameter = "") => {
+      const response = await fetch(new URL("/wallet/triggerconstantcontract", endpoint), {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(process.env.TRON_MAINNET_RPC_API_KEY ? { "TRON-PRO-API-KEY": process.env.TRON_MAINNET_RPC_API_KEY } : {})
+        },
+        body: JSON.stringify({
+          owner_address: wallet,
+          contract_address: token.contractAddress,
+          function_selector: functionSelector,
+          ...(parameter ? { parameter } : {}),
+          visible: true
+        }),
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!response.ok) throw new Error("TRON Mainnet constant-call request failed.");
+      const payload = await response.json();
+      if (payload?.result?.result !== true || !Array.isArray(payload.constant_result) || typeof payload.constant_result[0] !== "string") {
+        throw new Error("TRON Mainnet did not return a valid USDt constant-call result.");
+      }
+      return payload.constant_result[0];
+    };
+    const [rawBalance, rawDecimals] = await Promise.all([
+      callConstant("balanceOf(address)", encodeTronAddressParameter(wallet)),
+      callConstant("decimals()")
+    ]);
+    const balanceValue = decodeTronUint256Result(rawBalance);
+    const decimalsValue = decodeTronUint256Result(rawDecimals);
+    if (decimalsValue !== BigInt(token.decimals)) {
+      return res.status(503).json({ error: "On-chain TRON USDt decimals do not match the issuer reference." });
+    }
+    const divisor = 10n ** decimalsValue;
+    const whole = balanceValue / divisor;
+    const fraction = (balanceValue % divisor).toString().padStart(token.decimals, "0").replace(/0+$/, "");
+    res.json({
+      network: "tron",
+      asset: "USDt",
+      issuer: "Tether",
+      tokenAddress: token.contractAddress,
+      walletAddress: wallet,
+      rawBalance: balanceValue.toString(),
+      balance: fraction ? whole.toString() + "." + fraction : whole.toString(),
+      decimals: token.decimals,
+      source: process.env.TRON_MAINNET_RPC_URL ? "configured_rpc" : "trongrid_read_only_fallback",
+      verification: "live_on_chain_balance_of",
+      transactionSubmission: false,
+      balanceMutation: false,
+      exchangeDepositCredit: false,
+      note: "This is a read-only on-chain token balance. It does not submit a transfer or guarantee exchange deposit acceptance."
+    });
+  } catch (e) {
+    next(e);
+  }
+});
+
 app.post("/api/auth/nonce", authLimiter, async (req, res, next) => {
   try {
     const address = validAddress(req.body?.address);
