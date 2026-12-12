@@ -473,8 +473,10 @@ app.get("/api/settlements", requireAuth, async (req, res, next) => {
 app.post("/api/settlements/verify-ethereum-usdt", requireAuth, writeLimiter, async (req, res, next) => {
   try {
     if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." });
-    const rpcUrl = process.env.ETHEREUM_MAINNET_RPC_URL;
-    if (!rpcUrl) return res.status(503).json({ error: "Ethereum Mainnet RPC is not configured." });
+    // Prefer the operator's authenticated endpoint; use a shared public endpoint
+    // only as a read-only verification fallback (never for transaction signing).
+    const rpcUrl = process.env.ETHEREUM_MAINNET_RPC_URL || "https://ethereum-rpc.publicnode.com";
+    const rpcSource = process.env.ETHEREUM_MAINNET_RPC_URL ? "configured" : "public_read_only_fallback";
     const transactionHash = String(req.body?.transactionHash || "").toLowerCase();
     const recipient = req.body?.recipientAddress;
     const amount = req.body?.amount;
@@ -507,14 +509,14 @@ app.post("/api/settlements/verify-ethereum-usdt", requireAuth, writeLimiter, asy
        RETURNING id,network,tx_hash,sender_address,recipient_address,token_address,amount::text,token_decimals,block_number,confirmations,verification,verified_at`,
       [req.identity.sub, verified.transactionHash, verified.sender, verified.recipient, verified.tokenAddress, verified.amount, verified.decimals, verified.blockNumber, verified.confirmations, verified.verification]
     );
-    if (inserted.rowCount) return res.status(201).json({ settlement: inserted.rows[0], duplicate: false, walletBalanceEffect: "actual_on_chain_transfer_only" });
+    if (inserted.rowCount) return res.status(201).json({ settlement: inserted.rows[0], duplicate: false, rpcSource, walletBalanceEffect: "actual_on_chain_transfer_only" });
     const existing = await pool.query(
       "SELECT id,user_id,network,tx_hash,sender_address,recipient_address,token_address,amount::text,token_decimals,block_number,confirmations,verification,verified_at FROM settlement_verifications WHERE network='ethereum' AND tx_hash=$1",
       [verified.transactionHash]
     );
     if (!existing.rowCount || String(existing.rows[0].user_id) !== String(req.identity.sub)) return res.status(409).json({ error: "This transaction hash is already associated with another VexaChain account." });
     const { user_id, ...settlement } = existing.rows[0];
-    return res.json({ settlement, duplicate: true, walletBalanceEffect: "actual_on_chain_transfer_only" });
+    return res.json({ settlement, duplicate: true, rpcSource, walletBalanceEffect: "actual_on_chain_transfer_only" });
   } catch (e) { next(e); }
 });
 
