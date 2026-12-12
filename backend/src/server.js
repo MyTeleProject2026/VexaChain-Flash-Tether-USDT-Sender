@@ -539,8 +539,9 @@ app.post("/api/settlements/verify-tron-usdt", requireAuth, writeLimiter, async (
     }
     const reference = OFFICIAL_USDT_REFERENCES.find(item => item.network === "tron" && item.verification === "issuer_published");
     if (!reference?.contractAddress) return res.status(503).json({ error: "Official TRON USDt contract reference is not configured." });
-    const rpcUrl = process.env.TRON_MAINNET_RPC_URL;
-    if (!rpcUrl) return res.status(503).json({ error: "TRON Mainnet RPC is not configured. No transaction has been submitted." });
+    // TronGrid is the default read/verification endpoint. An explicitly configured
+    // endpoint still takes precedence; API credentials remain server-side.
+    const rpcUrl = process.env.TRON_MAINNET_RPC_URL || "https://api.trongrid.io";
     let endpoint;
     try { endpoint = new URL(rpcUrl); } catch { return res.status(503).json({ error: "TRON Mainnet RPC configuration is invalid." }); }
     if (endpoint.protocol !== "https:") return res.status(503).json({ error: "TRON Mainnet RPC must use HTTPS." });
