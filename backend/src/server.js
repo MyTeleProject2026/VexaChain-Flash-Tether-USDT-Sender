@@ -6,7 +6,7 @@ import pg from "pg";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { randomBytes } from "node:crypto";
-import { getAddress, verifyMessage, isHexString, formatUnits, Contract } from "ethers";
+import { getAddress, verifyMessage, isHexString, formatUnits } from "ethers";
 import { createRecordCommitment, encryptRecordSalt, loadRecordEncryptionKey, decryptRecordSalt } from "./record-commitment.js";
 import { Contract, JsonRpcProvider } from "ethers";
 import { REGISTRY_ABI, verifyRegistryAnchor } from "./registry-receipt.js";
