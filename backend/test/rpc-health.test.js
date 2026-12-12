@@ -20,13 +20,25 @@ test("RPC health rejects non-HTTPS endpoints", async () => {
   assert.equal(result.status, "invalid_configuration");
 });
 
-test("TRON RPC health reports a missing Mainnet endpoint without network access", async () => {
-  const result = await probeTronMainnet({});
+test("TRON RPC health uses TronGrid by default and forwards an optional API key", async () => {
+  let requestedUrl;
+  let requestedHeaders;
+  const mockFetch = async (url, options) => {
+    requestedUrl = String(url);
+    requestedHeaders = options.headers;
+    return { ok: true, json: async () => ({ block_header: { raw_data: { number: 123456 } } }) };
+  };
+  const result = await probeTronMainnet({ TRON_MAINNET_RPC_API_KEY: "test-key" }, mockFetch);
   assert.equal(result.network, "tron");
-  assert.equal(result.status, "not_configured");
+  assert.equal(result.status, "healthy");
+  assert.equal(result.configurationSource, "trongrid_default");
+  assert.equal(result.endpointHost, "api.trongrid.io");
+  assert.equal(result.latestBlock, 123456);
+  assert.equal(requestedUrl, "https://api.trongrid.io/wallet/getnowblock");
+  assert.equal(requestedHeaders["TRON-PRO-API-KEY"], "test-key");
 });
 
-test("health catalog probes public EVM fallbacks and leaves TRON key configuration explicit", async () => {
+test("health catalog probes public EVM fallbacks and TronGrid default", async () => {
   const chainIds = {
     "ethereum-rpc.publicnode.com": "0x1",
     "bsc-rpc.publicnode.com": "0x38",
@@ -39,10 +51,10 @@ test("health catalog probes public EVM fallbacks and leaves TRON key configurati
     const chainId = chainIds[new URL(url).hostname];
     return { ok: true, json: async () => ({ result: method === "eth_chainId" ? chainId : "0x1234" }) };
   };
-  const result = await getMainnetRpcHealth({}, mockFetch);
+  const result = await getMainnetRpcHealth({}, async (url, options) => {\n    if (String(url).includes("api.trongrid.io")) return { ok: true, json: async () => ({ block_header: { raw_data: { number: 987 } } }) };\n    return mockFetch(url, options);\n  });
   assert.deepEqual(result.map(item => item.network), ["ethereum", "bsc", "polygon", "arbitrum", "base", "tron"]);
   assert.ok(result.slice(0, 5).every(item => item.status === "healthy"));
-  assert.equal(result[5].status, "not_configured");
+  assert.equal(result[5].status, "healthy");\n  assert.equal(result[5].configurationSource, "trongrid_default");
 });
 
 test("TRON health reports unconfigured endpoint without network access", async () => {
