@@ -299,8 +299,9 @@ app.get("/api/token-balances/tron-usdt", requireAuth, rpcReadLimiter, async (req
     try { endpoint = new URL(rpcUrl); } catch { return res.status(503).json({ error: "TRON Mainnet RPC configuration is invalid." }); }
     if (endpoint.protocol !== "https:") return res.status(503).json({ error: "TRON Mainnet RPC must use HTTPS." });
 
+    // Read from TRON's solidity node so the reported balance reflects solidified state.
     const callConstant = async (functionSelector, parameter = "") => {
-      const response = await fetch(new URL("/wallet/triggerconstantcontract", endpoint), {
+      const response = await fetch(new URL("/walletsolidity/triggerconstantcontract", endpoint), {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -315,13 +316,28 @@ app.get("/api/token-balances/tron-usdt", requireAuth, rpcReadLimiter, async (req
         }),
         signal: AbortSignal.timeout(10000)
       });
-      if (!response.ok) throw new Error("TRON Mainnet constant-call request failed.");
+      if (!response.ok) throw new Error("TRON Mainnet solidified constant-call request failed.");
       const payload = await response.json();
       if (payload?.result?.result !== true || !Array.isArray(payload.constant_result) || typeof payload.constant_result[0] !== "string") {
-        throw new Error("TRON Mainnet did not return a valid USDt constant-call result.");
+        throw new Error("TRON Mainnet solidity node did not return a valid USDt constant-call result.");
       }
       return payload.constant_result[0];
     };
+    const blockResponse = await fetch(new URL("/walletsolidity/getnowblock", endpoint), {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(process.env.TRON_MAINNET_RPC_API_KEY ? { "TRON-PRO-API-KEY": process.env.TRON_MAINNET_RPC_API_KEY } : {})
+      },
+      body: "{}",
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!blockResponse.ok) throw new Error("TRON Mainnet solidified block request failed.");
+    const blockPayload = await blockResponse.json();
+    const blockNumber = blockPayload?.block_header?.raw_data?.number;
+    if (!Number.isSafeInteger(blockNumber) || blockNumber < 0) {
+      throw new Error("TRON Mainnet solidity node returned an invalid solidified block height.");
+    }
     const [rawBalance, rawDecimals] = await Promise.all([
       callConstant("balanceOf(address)", encodeTronAddressParameter(wallet)),
       callConstant("decimals()")
@@ -343,8 +359,9 @@ app.get("/api/token-balances/tron-usdt", requireAuth, rpcReadLimiter, async (req
       rawBalance: balanceValue.toString(),
       balance: fraction ? whole.toString() + "." + fraction : whole.toString(),
       decimals: token.decimals,
-      source: process.env.TRON_MAINNET_RPC_URL ? "configured_rpc" : "trongrid_read_only_fallback",
-      verification: "live_on_chain_balance_of",
+      blockNumber,
+      source: process.env.TRON_MAINNET_RPC_URL ? "configured_rpc_solidified" : "trongrid_solidified_read_only_fallback",
+      verification: "solidified_on_chain_balance_of",
       transactionSubmission: false,
       balanceMutation: false,
       exchangeDepositCredit: false,
