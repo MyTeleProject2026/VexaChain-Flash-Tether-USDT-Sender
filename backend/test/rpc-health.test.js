@@ -9,7 +9,7 @@ test("RPC health uses a public read-only fallback when no endpoint is configured
   };
   const result = await probeEvmMainnet("ethereum", {}, mockFetch);
   assert.equal(result.status, "healthy");
-  assert.equal(result.expectedChainId, 1);
+  assert.equal(result.chainId, 1);
   assert.equal(result.configurationSource, "public_read_only_fallback");
   assert.equal(result.endpointHost, "ethereum-rpc.publicnode.com");
   assert.equal(result.latestBlock, 0x1234);
