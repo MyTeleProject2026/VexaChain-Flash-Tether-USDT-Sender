@@ -7,12 +7,20 @@ const RPC_ENV = Object.freeze({
   tron: "TRON_MAINNET_RPC_URL"
 });
 const CHAIN_IDS = Object.freeze({ ethereum: 1, bsc: 56, polygon: 137, arbitrum: 42161, base: 8453 });
+// Shared read-only endpoints are fallbacks for health checks and verification only.
+const PUBLIC_EVM_RPC = Object.freeze({
+  ethereum: "https://ethereum-rpc.publicnode.com",
+  bsc: "https://bsc-rpc.publicnode.com",
+  polygon: "https://polygon-bor-rpc.publicnode.com",
+  arbitrum: "https://arbitrum-one-rpc.publicnode.com",
+  base: "https://base-rpc.publicnode.com"
+});
 
-async function rpcCall(url, method, params = []) {
+async function rpcCall(url, method, params = [], fetchImpl = fetch) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    const response = await fetch(url, {
+    const response = await fetchImpl(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
@@ -27,25 +35,27 @@ async function rpcCall(url, method, params = []) {
   }
 }
 
-export async function probeEvmMainnet(network, env = process.env) {
+export async function probeEvmMainnet(network, env = process.env, fetchImpl = fetch) {
   const expectedChainId = CHAIN_IDS[network];
   const envName = RPC_ENV[network];
   if (!expectedChainId || !envName) return { network, status: "unsupported" };
-  const endpoint = env[envName] || (network === "ethereum" ? env.ETHEREUM_RPC_URL : undefined);
-  if (!endpoint) return { network, status: "not_configured", expectedChainId };
+  const configuredEndpoint = env[envName] || (network === "ethereum" ? env.ETHEREUM_RPC_URL : undefined);
+  const endpoint = configuredEndpoint || PUBLIC_EVM_RPC[network];
+  const configurationSource = configuredEndpoint ? "environment" : "public_read_only_fallback";
+  if (!endpoint) return { network, status: "not_configured", expectedChainId, requiredEnvVar: envName };
   let parsed;
   try { parsed = new URL(endpoint); } catch { return { network, status: "invalid_configuration", expectedChainId }; }
-  if (parsed.protocol !== "https:") return { network, status: "invalid_configuration", expectedChainId };
+  if (parsed.protocol !== "https:") return { network, status: "invalid_configuration", expectedChainId, configurationSource };
   try {
     const [chainIdHex, blockHex] = await Promise.all([
-      rpcCall(endpoint, "eth_chainId"),
-      rpcCall(endpoint, "eth_blockNumber")
+      rpcCall(endpoint, "eth_chainId", [], fetchImpl),
+      rpcCall(endpoint, "eth_blockNumber", [], fetchImpl)
     ]);
     const chainId = Number(BigInt(chainIdHex));
-    if (chainId !== expectedChainId) return { network, status: "wrong_chain", expectedChainId, actualChainId: chainId };
-    return { network, status: "healthy", chainId, latestBlock: Number(BigInt(blockHex)), checkedAt: new Date().toISOString() };
+    if (chainId !== expectedChainId) return { network, status: "wrong_chain", expectedChainId, actualChainId: chainId, configurationSource };
+    return { network, status: "healthy", chainId, latestBlock: Number(BigInt(blockHex)), checkedAt: new Date().toISOString(), configurationSource, endpointHost: parsed.hostname };
   } catch {
-    return { network, status: "unavailable", expectedChainId };
+    return { network, status: "unavailable", expectedChainId, configurationSource, endpointHost: parsed.hostname };
   }
 }
 
@@ -77,8 +87,8 @@ export async function probeTronMainnet(env = process.env) {
   }
 }
 
-export async function getMainnetRpcHealth(env = process.env) {
+export async function getMainnetRpcHealth(env = process.env, fetchImpl = fetch) {
   const networks = Object.keys(CHAIN_IDS);
-  const evm = await Promise.all(networks.map(network => probeEvmMainnet(network, env)));
+  const evm = await Promise.all(networks.map(network => probeEvmMainnet(network, env, fetchImpl)));
   return [...evm, await probeTronMainnet(env)];
 }
