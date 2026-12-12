@@ -238,7 +238,7 @@ app.get("/api/public/token-references", (_, res) => {
 app.get("/api/token-balances/ethereum-usdt", requireAuth, async (req, res, next) => {
   try {
     if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." });
-    const wallet = normalizeEvmAddress(req.query.address || req.identity.wallet);
+    const wallet = validAddress(req.query.address || req.identity.wallet);
     if (!wallet) return res.status(400).json({ error: "A valid EVM wallet address is required." });
     const token = OFFICIAL_USDT_REFERENCES.find(item => item.network === "ethereum" && item.verification === "issuer_published");
     if (!token?.contractAddress || token.decimals !== 6) return res.status(503).json({ error: "The issuer-published Ethereum USDt reference is unavailable or incomplete." });
