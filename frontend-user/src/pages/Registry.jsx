@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Clock3, RefreshCw, ShieldAlert, ExternalLink, CheckCircle2 } from "lucide-react";
+import OnChainBalances from "../components/OnChainBalances.jsx";
 
 const API = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 const REGISTRY_ADDRESS = import.meta.env.VITE_REGISTRY_CONTRACT_ADDRESS || "";
@@ -201,6 +202,7 @@ export default function Registry({ account, session, walletProvider, tronAccount
       <span className="registry-tag">Off-chain only</span>
     </div>
     <div className="registry-warning"><ShieldAlert size={18}/><span><b>Not USDT, not a token, and not a wallet balance.</b> This feature creates a VexaChain record only. It cannot appear as genuine USDT in external wallets or exchanges. No blockchain transaction is submitted.</span></div>
+    <OnChainBalances session={session} tronSession={tronSession} />
     <form onSubmit={submit}>
       <label>Recipient network</label>
       <select value={network} onChange={e=>setNetwork(e.target.value)}>{NETWORKS.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>
