@@ -15,6 +15,7 @@ import { getMainnetRpcHealth } from "./rpc-health.js";
 import { getOfficialUsdtReferences, OFFICIAL_USDT_REFERENCES } from "./official-token-registry.js";
 import { verifyErc20Transfer } from "./erc20-settlement-verifier.js";
 import { isValidTronAddress, recoverTronMessageAddress } from "./tron-auth.js";
+import { normalizeProviderConfig, providerConfigPublicView } from "./authorized-credit-provider-config.js";
 
 const { Pool } = pg;
 const app = express();
@@ -106,6 +107,17 @@ async function initialize() {
     CREATE TABLE IF NOT EXISTS platform_settings (
       id SMALLINT PRIMARY KEY CHECK (id = 1),
       settings JSONB NOT NULL,
+      updated_by VARCHAR(160) NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS authorized_credit_provider_configs (
+      provider_id VARCHAR(64) PRIMARY KEY,
+      display_name VARCHAR(120) NOT NULL,
+      integration_type VARCHAR(40) NOT NULL CHECK (integration_type IN ('documented_api','exchange_credit_api','institutional_facility')),
+      api_base_url TEXT,
+      secret_env_var VARCHAR(128),
+      supported_networks JSONB NOT NULL CHECK (jsonb_typeof(supported_networks) = 'array'),
+      enabled BOOLEAN NOT NULL DEFAULT FALSE,
       updated_by VARCHAR(160) NOT NULL,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
@@ -679,6 +691,50 @@ app.put("/api/admin/settings", requireAdmin, writeLimiter, async (req, res, next
     );
     res.json({ settings: saved.rows[0].settings, updatedBy: saved.rows[0].updated_by, updatedAt: saved.rows[0].updated_at, tokenContractsAreMetadataOnly: true });
   } catch (e) { next(e); }
+});
+
+app.get("/api/admin/providers", requireAdmin, async (_, res, next) => {
+  try {
+    const result = await pool.query(
+      "SELECT provider_id,display_name,integration_type,api_base_url,secret_env_var,supported_networks,enabled,updated_at FROM authorized_credit_provider_configs ORDER BY display_name"
+    );
+    res.json({
+      providers: result.rows.map(providerConfigPublicView),
+      credentialsPolicy: "Secret values are stored only in server-side environment secrets and are never returned by this API.",
+      creditIssuance: "Configuration only; no credit is issued until an institution-authorized adapter independently confirms it."
+    });
+  } catch (e) { next(e); }
+});
+
+app.put("/api/admin/providers/:providerId", requireAdmin, writeLimiter, async (req, res, next) => {
+  try {
+    const config = normalizeProviderConfig({ ...req.body, providerId: req.params.providerId });
+    const saved = await pool.query(
+      `INSERT INTO authorized_credit_provider_configs
+       (provider_id,display_name,integration_type,api_base_url,secret_env_var,supported_networks,enabled,updated_by,updated_at)
+       VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,NOW())
+       ON CONFLICT(provider_id) DO UPDATE SET
+         display_name=EXCLUDED.display_name,integration_type=EXCLUDED.integration_type,
+         api_base_url=EXCLUDED.api_base_url,secret_env_var=EXCLUDED.secret_env_var,
+         supported_networks=EXCLUDED.supported_networks,enabled=EXCLUDED.enabled,
+         updated_by=EXCLUDED.updated_by,updated_at=NOW()
+       RETURNING provider_id,display_name,integration_type,api_base_url,secret_env_var,supported_networks,enabled,updated_at`,
+      [config.providerId,config.displayName,config.integrationType,config.apiBaseUrl,config.secretEnvVar,
+       JSON.stringify(config.supportedNetworks),config.enabled,String(req.identity.sub)]
+    );
+    await pool.query(
+      "INSERT INTO admin_audit_logs(action,actor,details,ip_address) VALUES($1,$2,$3::jsonb,$4)",
+      ["admin.provider_configured",String(req.identity.sub),JSON.stringify({
+        providerId:config.providerId,integrationType:config.integrationType,
+        supportedNetworks:config.supportedNetworks,enabled:config.enabled,
+        apiBaseUrlConfigured:Boolean(config.apiBaseUrl),secretReferenceConfigured:Boolean(config.secretEnvVar)
+      }),req.ip]
+    );
+    res.json({ provider: providerConfigPublicView(saved.rows[0]), notice: "Provider metadata saved. Connection and credit authorization have not been verified." });
+  } catch (e) {
+    if (e instanceof TypeError) return res.status(400).json({ error: e.message });
+    next(e);
+  }
 });
 
 app.get("/api/admin/users", requireAdmin, async (_, res, next) => {
