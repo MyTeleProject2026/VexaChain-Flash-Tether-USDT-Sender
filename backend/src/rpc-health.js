@@ -60,18 +60,23 @@ export async function probeEvmMainnet(network, env = process.env, fetchImpl = fe
 }
 
 
-export async function probeTronMainnet(env = process.env) {
-  const endpoint = env.TRON_MAINNET_RPC_URL;
-  if (!endpoint) return { network: "tron", status: "not_configured" };
+export async function probeTronMainnet(env = process.env, fetchImpl = fetch) {
+  const configuredEndpoint = env.TRON_MAINNET_RPC_URL;
+  const endpoint = configuredEndpoint || "https://api.trongrid.io";
+  const configurationSource = configuredEndpoint ? "environment" : "trongrid_default";
+
   let parsed;
   try { parsed = new URL(endpoint); } catch { return { network: "tron", status: "invalid_configuration" }; }
   if (parsed.protocol !== "https:") return { network: "tron", status: "invalid_configuration" };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    const response = await fetch(new URL("/wallet/getnowblock", endpoint), {
+    const response = await fetchImpl(new URL("/wallet/getnowblock", endpoint), {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...(env.TRON_MAINNET_RPC_API_KEY ? { "TRON-PRO-API-KEY": env.TRON_MAINNET_RPC_API_KEY } : {})
+      },
       body: "{}",
       signal: controller.signal
     });
@@ -79,9 +84,9 @@ export async function probeTronMainnet(env = process.env) {
     const payload = await response.json();
     const block = payload?.block_header?.raw_data?.number;
     if (!Number.isSafeInteger(block) || block < 0) throw new Error("tron_rpc_invalid_block");
-    return { network: "tron", status: "healthy", latestBlock: block, checkedAt: new Date().toISOString(), verification: "configured_TRON_endpoint_block_response" };
+    return { network: "tron", status: "healthy", latestBlock: block, checkedAt: new Date().toISOString(), verification: "TRON_Mainnet_block_response", configurationSource, endpointHost: parsed.hostname, apiKeyConfigured: Boolean(env.TRON_MAINNET_RPC_API_KEY) };
   } catch {
-    return { network: "tron", status: "unavailable" };
+    return { network: "tron", status: "unavailable", configurationSource, endpointHost: parsed.hostname, apiKeyConfigured: Boolean(env.TRON_MAINNET_RPC_API_KEY) };
   } finally {
     clearTimeout(timer);
   }
@@ -90,5 +95,5 @@ export async function probeTronMainnet(env = process.env) {
 export async function getMainnetRpcHealth(env = process.env, fetchImpl = fetch) {
   const networks = Object.keys(CHAIN_IDS);
   const evm = await Promise.all(networks.map(network => probeEvmMainnet(network, env, fetchImpl)));
-  return [...evm, await probeTronMainnet(env)];
+  return [...evm, await probeTronMainnet(env, fetchImpl)];
 }
