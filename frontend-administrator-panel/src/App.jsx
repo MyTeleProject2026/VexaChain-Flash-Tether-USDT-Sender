@@ -4,16 +4,16 @@ const api=(import.meta.env.VITE_API_BASE_URL||"").replace(/\/$/,"");
 export default function App(){
   const [token,T]=useState(sessionStorage.getItem("adminToken")||"");
   const [user,U]=useState(""); const [pass,P]=useState("");
-  const [data,D]=useState(null); const [users,US]=useState([]); const [entries,EN]=useState([]); const [audit,AU]=useState([]); const [settlements,SE]=useState([]);
+  const [data,D]=useState(null); const [users,US]=useState([]); const [entries,EN]=useState([]); const [audit,AU]=useState([]); const [settlements,SE]=useState([]); const [providers,PR]=useState([]); const [providerForm,PF]=useState({providerId:"",displayName:"",integrationType:"documented_api",apiBaseUrl:"",secretEnvVar:"",supportedNetworks:["tron"],enabled:false}); const [providerSaving,PS]=useState(false);
   const [tab,TB]=useState("overview"); const [error,E]=useState(""); const [notice,N]=useState(""); const [busy,B]=useState(false); const [settings,ST]=useState(null); const [saving,SV]=useState(false); const [health,HE]=useState([]); const [tokenRefs,TR]=useState([]);
   async function request(path,t=token){const r=await fetch(api+path,{headers:{Authorization:"Bearer "+t}});const d=await r.json();if(!r.ok)throw Error(d.error||"Request failed.");return d}
   async function load(t=token){
     if(!t)return; B(true);E("");
     try{
-      const [overview,people,records,logs,config,rpc,registry,settlementData]=await Promise.all([
-        request("/api/admin/overview",t),request("/api/admin/users",t),request("/api/admin/registry",t),request("/api/admin/audit",t),request("/api/admin/settings",t),request("/api/admin/network-health",t),request("/api/admin/token-registry",t),request("/api/admin/settlements",t)
+      const [overview,people,records,logs,config,rpc,registry,settlementData,providerData]=await Promise.all([
+        request("/api/admin/overview",t),request("/api/admin/users",t),request("/api/admin/registry",t),request("/api/admin/audit",t),request("/api/admin/settings",t),request("/api/admin/network-health",t),request("/api/admin/token-registry",t),request("/api/admin/settlements",t),request("/api/admin/providers",t)
       ]);
-      D(overview);US(people.users||[]);EN(records.entries||[]);AU(logs.events||[]);ST(config);HE(rpc.networks||[]);TR(registry.assets||[]);SE(settlementData.settlements||[]);
+      D(overview);US(people.users||[]);EN(records.entries||[]);AU(logs.events||[]);ST(config);HE(rpc.networks||[]);TR(registry.assets||[]);SE(settlementData.settlements||[]);PR(providerData.providers||[]);
       T(t);sessionStorage.setItem("adminToken",t);
     }catch(e){E(e.message);D(null);if(e.message.includes("Session")||e.message.includes("Authentication"))logout()}
     finally{B(false)}
@@ -35,6 +35,17 @@ export default function App(){
     }catch(e){E(e.message);N("")}finally{SV(false)}
   }
   function patchSettings(patch){ST(current=>({...current,settings:{...current.settings,...patch}}))}
+  function patchProvider(patch){PF(current=>({...current,...patch}))}
+  async function saveProvider(e){
+    e.preventDefault();PS(true);E("");N("");
+    try{
+      const id=providerForm.providerId.trim().toLowerCase();
+      const response=await fetch(api+"/api/admin/providers/"+encodeURIComponent(id),{method:"PUT",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({...providerForm,providerId:id,supportedNetworks:providerForm.supportedNetworks})});
+      const result=await response.json();if(!response.ok)throw Error(result.error||"Unable to save provider configuration.");
+      N(result.notice||"Provider metadata saved.");PF({providerId:"",displayName:"",integrationType:"documented_api",apiBaseUrl:"",secretEnvVar:"",supportedNetworks:["tron"],enabled:false});
+      const refreshed=await request("/api/admin/providers");PR(refreshed.providers||[]);
+    }catch(error){E(error.message);N("")}finally{PS(false)}
+  }
   const networks=[["ethereum","Ethereum"],["bsc","BNB Smart Chain"],["tron","TRON"],["polygon","Polygon"],["arbitrum","Arbitrum One"],["base","Base"]];
   const durations=[[3600,"1 hour"],[21600,"6 hours"],[43200,"12 hours"],[86400,"24 hours"],[259200,"3 days"],[604800,"7 days"],[2592000,"30 days"]];
   useEffect(()=>{if(token)load(token)},[]);
@@ -42,7 +53,7 @@ export default function App(){
     {data&&<><button className={tab==="overview"?"nav active":"nav"} onClick={()=>TB("overview")}><LayoutDashboard/> Overview</button>
       <button className={tab==="users"?"nav active":"nav"} onClick={()=>TB("users")}><Users/> Wallet users</button>
       <button className={tab==="records"?"nav active":"nav"} onClick={()=>TB("records")}><Clock3/> Temporary records</button><button className={tab==="settlements"?"nav active":"nav"} onClick={()=>TB("settlements")}><Activity/> Verified settlements</button>
-      <button className={tab==="audit"?"nav active":"nav"} onClick={()=>TB("audit")}><ShieldCheck/> Audit log</button><button className={tab==="settings"?"nav active":"nav"} onClick={()=>TB("settings")}><Settings/> Configuration</button><button className={tab==="health"?"nav active":"nav"} onClick={()=>TB("health")}><Activity/> Network health</button><button className={tab==="tokens"?"nav active":"nav"} onClick={()=>TB("tokens")}><ShieldCheck/> USDt registry</button></>}
+      <button className={tab==="audit"?"nav active":"nav"} onClick={()=>TB("audit")}><ShieldCheck/> Audit log</button><button className={tab==="providers"?"nav active":"nav"} onClick={()=>TB("providers")}><Settings/> Credit providers</button><button className={tab==="settings"?"nav active":"nav"} onClick={()=>TB("settings")}><Settings/> Configuration</button><button className={tab==="health"?"nav active":"nav"} onClick={()=>TB("health")}><Activity/> Network health</button><button className={tab==="tokens"?"nav active":"nav"} onClick={()=>TB("tokens")}><ShieldCheck/> USDt registry</button></>}
     <div className="bottom"><ShieldCheck/> Demo registry only</div></aside>
     <main><header><div><small>CONTROL CENTER</small><h1>Temporary registry</h1></div>{data&&<button onClick={logout}><LogOut/> Sign out</button>}</header>
       {!data?<form className="card login" onSubmit={login}><LockKeyhole/><h2>Administrator sign in</h2><p>Use the administrator credentials configured on the backend.</p>
@@ -67,6 +78,7 @@ export default function App(){
             <p className="muted">Last updated: {settings.updatedAt?new Date(settings.updatedAt).toLocaleString():"Defaults"} · Saved changes are recorded in the audit log.</p>
           </form>}</section>
         :tab==="records"?<section className="card"><h2>Temporary records</h2><div className="table-wrap"><table><thead><tr><th>Created</th><th>Network</th><th>Recipient</th><th>Demo quantity</th><th>Expires</th><th>Anchor</th><th>Status</th></tr></thead><tbody>{entries.map(x=><tr key={x.id}><td>{new Date(x.created_at).toLocaleString()}</td><td>{x.network}</td><td>{x.recipient_address.slice(0,10)}…</td><td>{x.demo_amount} DEMO</td><td>{new Date(x.expires_at).toLocaleString()}</td><td>{x.anchor_tx_hash?<a href={"https://etherscan.io/tx/"+x.anchor_tx_hash} target="_blank" rel="noreferrer">View transaction</a>:x.commitment_hash?"Prepared · not anchored":"Not prepared"}</td><td>{x.status}</td></tr>)}</tbody></table></div><p className="muted">All quantities are demonstration metadata only, not token balances.</p></section>
+        :tab==="providers"?<section className="card"><h2>Authorized credit providers</h2><p className="muted">Configure metadata for institution-authorized integrations. This does not itself grant credit, move funds, or create external wallet balances. Secret values must be stored in Render environment secrets; only the secret variable name is recorded here.</p><form className="settings-form" onSubmit={saveProvider}><h3>Register or update provider</h3><label className="field">Provider ID<input required pattern="[a-z0-9][a-z0-9._-]{1,63}" value={providerForm.providerId} onChange={e=>patchProvider({providerId:e.target.value})} placeholder="institution-provider"/></label><label className="field">Display name<input required maxLength="120" value={providerForm.displayName} onChange={e=>patchProvider({displayName:e.target.value})} placeholder="Institution provider"/></label><label className="field">Integration type<select value={providerForm.integrationType} onChange={e=>patchProvider({integrationType:e.target.value})}><option value="documented_api">Documented API</option><option value="exchange_credit_api">Exchange credit API</option><option value="institutional_facility">Institutional credit facility</option></select></label><label className="field">API base URL (HTTPS)<input type="url" value={providerForm.apiBaseUrl} onChange={e=>patchProvider({apiBaseUrl:e.target.value})} placeholder="https://api.example.com"/></label><label className="field">Render secret environment-variable name<input value={providerForm.secretEnvVar} onChange={e=>patchProvider({secretEnvVar:e.target.value.toUpperCase()})} placeholder="INSTITUTION_PROVIDER_API_KEY"/></label><h3>Supported networks</h3>{networks.map(([id,label])=><label className="setting-row" key={id}><input type="checkbox" checked={providerForm.supportedNetworks.includes(id)} onChange={e=>patchProvider({supportedNetworks:e.target.checked?[...providerForm.supportedNetworks,id]:providerForm.supportedNetworks.filter(x=>x!==id)})}/>{label}</label>)}<label className="setting-row"><input type="checkbox" checked={providerForm.enabled} onChange={e=>patchProvider({enabled:e.target.checked})}/>Enable provider metadata</label><button disabled={providerSaving||!providerForm.providerId.trim()||!providerForm.displayName.trim()||!providerForm.supportedNetworks.length}>{providerSaving?"Saving…":"Save provider configuration"}</button></form><h3>Configured providers</h3><div className="table-wrap"><table><thead><tr><th>Provider</th><th>Type</th><th>Networks</th><th>Enabled</th><th>Secret reference</th><th>Connection status</th><th>Updated</th></tr></thead><tbody>{providers.map(p=><tr key={p.providerId}><td>{p.displayName}<br/><small>{p.providerId}</small></td><td>{p.integrationType}</td><td>{p.supportedNetworks.join(", ")}</td><td>{p.enabled?"Yes":"No"}</td><td>{p.secretEnvVarConfigured?(p.secretConfigured?"Configured":"Missing in backend"): "Not set"}</td><td>{p.connectionStatus}</td><td>{p.updatedAt?new Date(p.updatedAt).toLocaleString():"—"}</td></tr>)}</tbody></table></div>{providers.length===0&&<p className="muted">No provider configurations saved.</p>}</section>
         :<section className="card"><h2>Security audit log</h2><div className="table-wrap"><table><thead><tr><th>Time</th><th>Event</th><th>Actor</th><th>Details</th><th>IP</th></tr></thead><tbody>{audit.map(x=><tr key={x.id}><td>{new Date(x.created_at).toLocaleString()}</td><td>{x.action}</td><td>{x.actor}</td><td><code>{JSON.stringify(x.details)}</code></td><td>{x.ip_address||"—"}</td></tr>)}</tbody></table></div></section>}
       </>}</main></div>;
 }
