@@ -6,7 +6,7 @@ import pg from "pg";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { randomBytes } from "node:crypto";
-import { getAddress, verifyMessage, isHexString } from "ethers";
+import { getAddress, verifyMessage, isHexString, formatUnits, Contract } from "ethers";
 import { createRecordCommitment, encryptRecordSalt, loadRecordEncryptionKey, decryptRecordSalt } from "./record-commitment.js";
 import { Contract, JsonRpcProvider } from "ethers";
 import { REGISTRY_ABI, verifyRegistryAnchor } from "./registry-receipt.js";
@@ -233,6 +233,50 @@ app.get("/api/public/token-references", (_, res) => {
     walletBalanceEffect: "none",
     warning: "A listed contract reference identifies an asset; it does not create, fund, transfer, or guarantee an external wallet or exchange credit."
   });
+});
+
+app.get("/api/token-balances/ethereum-usdt", requireAuth, async (req, res, next) => {
+  try {
+    if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." });
+    const wallet = normalizeEvmAddress(req.query.address || req.identity.wallet);
+    if (!wallet) return res.status(400).json({ error: "A valid EVM wallet address is required." });
+    const token = OFFICIAL_USDT_REFERENCES.find(item => item.network === "ethereum" && item.verification === "issuer_published");
+    if (!token?.contractAddress || token.decimals !== 6) return res.status(503).json({ error: "The issuer-published Ethereum USDt reference is unavailable or incomplete." });
+    const rpcUrl = process.env.ETHEREUM_MAINNET_RPC_URL || "https://ethereum-rpc.publicnode.com";
+    const provider = new JsonRpcProvider(rpcUrl, 1, { staticNetwork: true });
+    const network = await provider.getNetwork();
+    if (network.chainId !== 1n) return res.status(503).json({ error: "RPC endpoint is not connected to Ethereum mainnet." });
+    const contract = new Contract(token.contractAddress, [
+      "function balanceOf(address) view returns (uint256)",
+      "function decimals() view returns (uint8)"
+    ], provider);
+    const [rawBalance, onChainDecimals, blockNumber] = await Promise.all([
+      contract.balanceOf(wallet),
+      contract.decimals(),
+      provider.getBlockNumber()
+    ]);
+    if (Number(onChainDecimals) !== token.decimals) return res.status(503).json({ error: "On-chain token decimals do not match the issuer reference." });
+    res.json({
+      network: "ethereum",
+      chainId: 1,
+      asset: "USDt",
+      issuer: "Tether",
+      tokenAddress: token.contractAddress,
+      walletAddress: wallet,
+      rawBalance: rawBalance.toString(),
+      balance: formatUnits(rawBalance, token.decimals),
+      decimals: token.decimals,
+      blockNumber,
+      source: process.env.ETHEREUM_MAINNET_RPC_URL ? "configured_rpc" : "public_read_only_fallback",
+      verification: "live_on_chain_balance_of",
+      transactionSubmission: false,
+      balanceMutation: false,
+      exchangeDepositCredit: false,
+      note: "This is a read-only on-chain token balance. It does not submit a transfer or guarantee exchange deposit acceptance."
+    });
+  } catch (e) {
+    next(e);
+  }
 });
 
 app.post("/api/auth/nonce", authLimiter, async (req, res, next) => {
