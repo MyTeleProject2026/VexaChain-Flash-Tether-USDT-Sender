@@ -15,7 +15,7 @@ import { getMainnetRpcHealth } from "./rpc-health.js";
 import { getOfficialUsdtReferences, OFFICIAL_USDT_REFERENCES } from "./official-token-registry.js";
 import { verifyErc20Transfer } from "./erc20-settlement-verifier.js";
 import { isValidTronAddress, recoverTronMessageAddress } from "./tron-auth.js";
-import { encodeTronAddressParameter, decodeTronUint256Result } from "./tron-usdt-balance.js";
+import { encodeTronAddressParameter, decodeTronUint256Result, formatTronUnits } from "./tron-usdt-balance.js";
 import { normalizeProviderConfig, providerConfigPublicView } from "./authorized-credit-provider-config.js";
 
 const { Pool } = pg;
@@ -347,9 +347,6 @@ app.get("/api/token-balances/tron-usdt", requireAuth, rpcReadLimiter, async (req
     if (decimalsValue !== BigInt(token.decimals)) {
       return res.status(503).json({ error: "On-chain TRON USDt decimals do not match the issuer reference." });
     }
-    const divisor = 10n ** decimalsValue;
-    const whole = balanceValue / divisor;
-    const fraction = (balanceValue % divisor).toString().padStart(token.decimals, "0").replace(/0+$/, "");
     res.json({
       network: "tron",
       asset: "USDt",
@@ -357,7 +354,7 @@ app.get("/api/token-balances/tron-usdt", requireAuth, rpcReadLimiter, async (req
       tokenAddress: token.contractAddress,
       walletAddress: wallet,
       rawBalance: balanceValue.toString(),
-      balance: fraction ? whole.toString() + "." + fraction : whole.toString(),
+      balance: formatTronUnits(balanceValue, token.decimals),
       decimals: token.decimals,
       blockNumber,
       source: process.env.TRON_MAINNET_RPC_URL ? "configured_rpc_solidified" : "trongrid_solidified_read_only_fallback",
