@@ -223,6 +223,18 @@ app.get("/api/public/config", async (_, res, next) => {
   } catch (e) { next(e); }
 });
 
+app.get("/api/public/token-references", (_, res) => {
+  res.json({
+    assets: getOfficialUsdtReferences(),
+    source: "Tether supported-protocols documentation",
+    sourceUrl: "https://tether.to/en/supported-protocols/",
+    purpose: "issuer identity/reference metadata",
+    transactionSubmission: false,
+    walletBalanceEffect: "none",
+    warning: "A listed contract reference identifies an asset; it does not create, fund, transfer, or guarantee an external wallet or exchange credit."
+  });
+});
+
 app.post("/api/auth/nonce", authLimiter, async (req, res, next) => {
   try {
     const address = validAddress(req.body?.address);
