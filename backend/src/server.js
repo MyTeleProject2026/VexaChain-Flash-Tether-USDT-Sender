@@ -15,6 +15,7 @@ import { getMainnetRpcHealth } from "./rpc-health.js";
 import { getOfficialUsdtReferences, OFFICIAL_USDT_REFERENCES } from "./official-token-registry.js";
 import { verifyErc20Transfer } from "./erc20-settlement-verifier.js";
 import { isValidTronAddress, recoverTronMessageAddress } from "./tron-auth.js";
+import { encodeTronAddressParameter, decodeTronUint256Result } from "./tron-usdt-balance.js";
 import { normalizeProviderConfig, providerConfigPublicView } from "./authorized-credit-provider-config.js";
 
 const { Pool } = pg;
