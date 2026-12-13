@@ -123,6 +123,34 @@ async function initialize() {
       updated_by VARCHAR(160) NOT NULL,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS internal_restricted_credits (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id BIGINT NOT NULL REFERENCES users(id),
+      recipient_wallet VARCHAR(42) NOT NULL,
+      network VARCHAR(32) NOT NULL CHECK (network IN ('ethereum','bsc','tron','polygon','arbitrum','base')),
+      amount NUMERIC(36,18) NOT NULL CHECK (amount > 0),
+      asset_label VARCHAR(100) NOT NULL DEFAULT 'VexaChain Restricted Credit (NOT USDT)',
+      status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active','expired','reversed')),
+      reason VARCHAR(500) NOT NULL,
+      created_by VARCHAR(160) NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      expires_at TIMESTAMPTZ NOT NULL,
+      reversed_at TIMESTAMPTZ,
+      reversed_by VARCHAR(160),
+      CHECK (expires_at > created_at),
+      CHECK ((status = 'reversed' AND reversed_at IS NOT NULL AND reversed_by IS NOT NULL) OR status <> 'reversed')
+    );
+    CREATE INDEX IF NOT EXISTS internal_restricted_credits_user_idx ON internal_restricted_credits(user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS internal_restricted_credits_expiry_idx ON internal_restricted_credits(expires_at) WHERE status='active';
+    CREATE TABLE IF NOT EXISTS internal_credit_ledger_events (
+      id BIGSERIAL PRIMARY KEY,
+      credit_id UUID NOT NULL REFERENCES internal_restricted_credits(id),
+      event_type VARCHAR(24) NOT NULL CHECK (event_type IN ('issued','expired','reversed')),
+      actor VARCHAR(160) NOT NULL,
+      details JSONB NOT NULL DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS internal_credit_ledger_events_credit_idx ON internal_credit_ledger_events(credit_id, created_at);
     INSERT INTO platform_settings(id, settings, updated_by)
     VALUES (1, jsonb_build_object(
       'enabledNetworks', jsonb_build_array('ethereum','bsc','tron','polygon','arbitrum','base'),
@@ -151,6 +179,23 @@ async function reconcileExpiredRecords() {
   );
   return result.rows[0]?.count ?? 0;
 }
+async function reconcileExpiredInternalCredits() {
+  const result = await pool.query(`
+    WITH expired AS (
+      UPDATE internal_restricted_credits
+      SET status='expired'
+      WHERE status='active' AND expires_at <= NOW()
+      RETURNING id, amount::text, network, user_id, expires_at
+    )
+    INSERT INTO internal_credit_ledger_events(credit_id,event_type,actor,details)
+    SELECT id,'expired','system:internal-credit-expiry',
+      jsonb_build_object('amount',amount,'network',network,'userId',user_id,'expiredAt',expires_at)
+    FROM expired
+    RETURNING credit_id
+  `);
+  return result.rowCount;
+}
+
 function issueToken(payload, expiresIn = "12h") {
   return jwt.sign(payload, process.env.JWT_SECRET, { expiresIn, issuer: "vexachain-api" });
 }
@@ -910,6 +955,136 @@ app.put("/api/admin/providers/:providerId", requireAdmin, writeLimiter, async (r
   }
 });
 
+// Internal restricted credits are VexaChain-only ledger entries. They are not
+// token balances, on-chain transfers, exchange deposits, or redeemable USDT.
+app.get("/api/internal-credits", requireAuth, async (req, res, next) => {
+  try {
+    if (req.identity.role !== "user") return res.status(403).json({ error: "User account required." });
+    await reconcileExpiredInternalCredits();
+    const result = await pool.query(
+      `SELECT id,network,amount::text,asset_label,status,reason,created_at,expires_at,reversed_at
+       FROM internal_restricted_credits WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100`,
+      [req.identity.sub]
+    );
+    res.json({
+      credits: result.rows,
+      creditType: "INTERNAL_RESTRICTED_CREDIT",
+      externalWalletBalanceEffect: "none",
+      exchangeDepositEffect: "none",
+      transferable: false,
+      redeemableAsUsdt: false
+    });
+  } catch (e) { next(e); }
+});
+
+app.get("/api/admin/internal-credits", requireAdmin, async (_, res, next) => {
+  try {
+    await reconcileExpiredInternalCredits();
+    const result = await pool.query(
+      `SELECT c.id,c.recipient_wallet,c.network,c.amount::text,c.asset_label,c.status,c.reason,
+              c.created_by,c.created_at,c.expires_at,c.reversed_at,c.reversed_by
+       FROM internal_restricted_credits c ORDER BY c.created_at DESC LIMIT 500`
+    );
+    res.json({
+      credits: result.rows,
+      creditType: "INTERNAL_RESTRICTED_CREDIT",
+      externalWalletBalanceEffect: "none",
+      exchangeDepositEffect: "none"
+    });
+  } catch (e) { next(e); }
+});
+
+app.post("/api/admin/internal-credits", requireAdmin, writeLimiter, async (req, res, next) => {
+  const { recipientWallet, network, amount, durationSeconds, reason } = req.body || {};
+  const wallet = validAddress(recipientWallet);
+  const supportedNetworks = new Set(["ethereum","bsc","polygon","arbitrum","base"]);
+  if (!wallet || !supportedNetworks.has(network) || !validRegistryRecipient(network, wallet)) {
+    return res.status(400).json({ error: "Provide a valid EVM recipient wallet and supported network." });
+  }
+  if (typeof amount !== "string" || !/^(?=.*[1-9])\\d{1,18}(?:\\.\\d{1,18})?$/.test(amount)) {
+    return res.status(400).json({ error: "Amount must be a positive decimal with up to 18 fractional digits." });
+  }
+  const duration = Number(durationSeconds);
+  if (!Number.isInteger(duration) || duration < 3600 || duration > 2592000) {
+    return res.status(400).json({ error: "Expiry must be between 1 hour and 30 days." });
+  }
+  if (typeof reason !== "string" || !reason.trim() || reason.trim().length > 500) {
+    return res.status(400).json({ error: "A reason of 1–500 characters is required." });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const account = await client.query(
+      `INSERT INTO users(wallet_address) VALUES($1)
+       ON CONFLICT(wallet_address) DO UPDATE SET last_seen_at=NOW()
+       RETURNING id,wallet_address`,
+      [wallet]
+    );
+    const created = await client.query(
+      `INSERT INTO internal_restricted_credits
+       (user_id,recipient_wallet,network,amount,reason,created_by,expires_at)
+       VALUES($1,$2,$3,$4,$5,$6,NOW()+($7::int * INTERVAL '1 second'))
+       RETURNING id,user_id,recipient_wallet,network,amount::text,asset_label,status,reason,created_by,created_at,expires_at`,
+      [account.rows[0].id,wallet,network,amount,reason.trim(),String(req.identity.sub),duration]
+    );
+    await client.query(
+      `INSERT INTO internal_credit_ledger_events(credit_id,event_type,actor,details)
+       VALUES($1,'issued',$2,$3::jsonb)`,
+      [created.rows[0].id,String(req.identity.sub),JSON.stringify({ network, amount, durationSeconds: duration, recipientWallet: wallet, reason: reason.trim() })]
+    );
+    await client.query(
+      `INSERT INTO admin_audit_logs(action,actor,details,ip_address)
+       VALUES('admin.internal_credit_issued',$1,$2::jsonb,$3)`,
+      [String(req.identity.sub),JSON.stringify({ creditId: created.rows[0].id, recipientWallet: wallet, network, amount, durationSeconds: duration, creditType: "INTERNAL_RESTRICTED_CREDIT" }),req.ip]
+    );
+    await client.query("COMMIT");
+    res.status(201).json({
+      credit: created.rows[0],
+      creditType: "INTERNAL_RESTRICTED_CREDIT",
+      externalWalletBalanceEffect: "none",
+      exchangeDepositEffect: "none",
+      transferable: false,
+      redeemableAsUsdt: false
+    });
+  } catch (e) {
+    await client.query("ROLLBACK");
+    next(e);
+  } finally { client.release(); }
+});
+
+app.post("/api/admin/internal-credits/:creditId/reverse", requireAdmin, writeLimiter, async (req, res, next) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const updated = await client.query(
+      `UPDATE internal_restricted_credits
+       SET status='reversed',reversed_at=NOW(),reversed_by=$2
+       WHERE id=$1 AND status='active' AND expires_at>NOW()
+       RETURNING id,recipient_wallet,network,amount::text,status,reversed_at,reversed_by`,
+      [req.params.creditId,String(req.identity.sub)]
+    );
+    if (!updated.rowCount) {
+      await client.query("ROLLBACK");
+      return res.status(409).json({ error: "Credit not found or no longer active." });
+    }
+    await client.query(
+      `INSERT INTO internal_credit_ledger_events(credit_id,event_type,actor,details)
+       VALUES($1,'reversed',$2,$3::jsonb)`,
+      [req.params.creditId,String(req.identity.sub),JSON.stringify({ reason: typeof req.body?.reason === "string" ? req.body.reason.slice(0,500) : "Administrator reversal" })]
+    );
+    await client.query(
+      `INSERT INTO admin_audit_logs(action,actor,details,ip_address)
+       VALUES('admin.internal_credit_reversed',$1,$2::jsonb,$3)`,
+      [String(req.identity.sub),JSON.stringify({ creditId: req.params.creditId, recipientWallet: updated.rows[0].recipient_wallet, network: updated.rows[0].network, amount: updated.rows[0].amount }),req.ip]
+    );
+    await client.query("COMMIT");
+    res.json({ credit: updated.rows[0], creditType: "INTERNAL_RESTRICTED_CREDIT", externalWalletBalanceEffect: "none" });
+  } catch (e) {
+    await client.query("ROLLBACK");
+    next(e);
+  } finally { client.release(); }
+});
+
 app.get("/api/admin/users", requireAdmin, async (_, res, next) => {
   try {
     const q = await pool.query(
@@ -959,7 +1134,9 @@ async function start() {
   await reconcileExpiredRecords();
   const expiryTimer = setInterval(() => {
     reconcileExpiredRecords().catch(error => console.error("Registry expiry reconciliation failed:", error));
+    reconcileExpiredInternalCredits().catch(error => console.error("Internal credit expiry reconciliation failed:", error));
   }, 60_000);
+  await reconcileExpiredInternalCredits();
   expiryTimer.unref();
   app.listen(port, () => console.log("VexaChain temporary registry API listening on " + port));
 }
