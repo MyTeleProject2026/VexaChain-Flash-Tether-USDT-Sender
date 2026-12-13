@@ -293,8 +293,7 @@ export default function Registry({ account, session, walletProvider, tronAccount
         <button className="yellow full" type="submit" disabled={sendBusy||!session||!account||!sendRecipient.trim()||!sendAmount.trim()}>{sendBusy?"Sending and confirming…":"Review and send genuine USDt"}</button>
       </form>
       <p className="fine">Network: Ethereum Mainnet · Tether USDt contract: 0xdAC17F958D2ee523a2206206994597C13D831ec7 · Decimals verified on-chain. The wallet displays the transaction for your approval; VexaChain never receives your private key.</p>
-      <div className="registry-history">
-      <div className="between"><h3>Verify an existing Ethereum USDt transfer</h3></div>
+        <div className="between"><h3>Verify an existing Ethereum USDt transfer</h3></div>
       <div className="registry-warning"><ShieldAlert size={18}/><span>This verifies a transfer that has already occurred on Ethereum Mainnet. Your connected wallet must be the transaction sender. VexaChain will not submit a transfer, create USDt, or change a wallet balance.</span></div>
       <form onSubmit={verifyExistingSettlement}>
         <label>Ethereum transaction hash</label>
