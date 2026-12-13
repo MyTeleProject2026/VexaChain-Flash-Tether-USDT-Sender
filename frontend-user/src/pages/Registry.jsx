@@ -176,10 +176,17 @@ export default function Registry({ account, session, walletProvider, tronAccount
       if (Number(decimals) !== 6) throw Error("The on-chain token decimals do not match the issuer-published Ethereum USDt reference.");
       const value = parseUnits(sendAmount, 6);
       if (balance < value) throw Error("Insufficient genuine USDt in the connected wallet. VexaChain cannot generate or substitute the missing funds.");
-      const nativeBalance = await provider.getBalance(sender);
-      if (nativeBalance === 0n) throw Error("The wallet has no ETH for Ethereum network gas.");
-      toast("Review the genuine USDt transfer in your wallet and approve it only if the recipient and amount are correct.", "info");
-      const tx = await token.transfer(recipient, value);
+      const [nativeBalance, gasLimit, feeData] = await Promise.all([
+        provider.getBalance(sender),
+        token.transfer.estimateGas(recipient, value),
+        provider.getFeeData()
+      ]);
+      const gasPrice = feeData.maxFeePerGas ?? feeData.gasPrice;
+      if (gasPrice == null || nativeBalance < gasLimit * gasPrice) {
+        throw Error("Insufficient ETH for the estimated Ethereum network fee.");
+      }
+      toast("Review the genuine USDt transfer and estimated gas in your wallet. Approve only if the recipient and amount are correct.", "info");
+      const tx = await token.transfer(recipient, value, { gasLimit });
       toast("USDt transfer submitted. Waiting for 12 Ethereum confirmations…", "info");
       const receipt = await tx.wait(12);
       if (!receipt || receipt.status !== 1) throw Error("The USDt transfer did not successfully confirm.");
