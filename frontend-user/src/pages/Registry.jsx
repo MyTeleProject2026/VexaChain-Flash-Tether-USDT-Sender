@@ -39,6 +39,8 @@ export default function Registry({ account, session, walletProvider, tronAccount
   const [sendRecipient, setSendRecipient] = useState("");
   const [sendAmount, setSendAmount] = useState("");
   const [sendBusy, setSendBusy] = useState(false);
+  const [internalCredits, setInternalCredits] = useState([]);
+  const [internalCreditsLoading, setInternalCreditsLoading] = useState(false);
 
 
   const activeSession = network === "tron" ? tronSession : session;
@@ -54,6 +56,18 @@ export default function Registry({ account, session, walletProvider, tronAccount
     finally { setLoading(false); }
   }, [activeSession]);
   useEffect(() => { loadEntries(); }, [loadEntries]);
+  const loadInternalCredits = useCallback(async () => {
+    if (!activeSession) { setInternalCredits([]); return; }
+    setInternalCreditsLoading(true);
+    try {
+      const response = await fetch(API + "/api/internal-credits", { headers: { Authorization: "Bearer " + activeSession } });
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || "Could not load internal restricted credits.");
+      setInternalCredits(result.credits || []);
+    } catch (e) { setError(e.message || "Could not load internal restricted credits."); }
+    finally { setInternalCreditsLoading(false); }
+  }, [activeSession]);
+  useEffect(() => { loadInternalCredits(); }, [loadInternalCredits]);
 
   async function submit(event) {
     event.preventDefault();
@@ -336,6 +350,13 @@ export default function Registry({ account, session, walletProvider, tronAccount
     </div>
 
     <div className="registry-history">
+      <div className="between"><h3>My VexaChain restricted credits</h3><button className="connect" type="button" onClick={loadInternalCredits} disabled={internalCreditsLoading}><RefreshCw size={14}/> Refresh</button></div>
+      <div className="registry-warning"><ShieldAlert size={18}/><span><b>Internal-only credit — NOT USDT.</b> These entries exist only in the VexaChain account ledger. They do not change your wallet token balance, do not count as an exchange deposit, cannot be transferred, and cannot be redeemed as USDT.</span></div>
+      {internalCreditsLoading&&internalCredits.length===0?<div className="empty">Loading internal credits…</div>
+        :internalCredits.length===0?<div className="empty">No internal restricted credits have been issued to this wallet.</div>
+        :<div className="activity-list">{internalCredits.map(item=><div className="activity-row" key={item.id}><div><b>{item.amount} VexaChain restricted units · {item.network.toUpperCase()}</b><small>{item.asset_label}</small><small>Issued {formatDate(item.created_at)} · Expires {formatDate(item.expires_at)}</small><small>{item.reason}</small></div><span className="registry-tag">{item.status.toUpperCase()}</span></div>)}</div>}
+    </div>
+
       <div className="between"><h3>My records</h3><button className="connect" type="button" onClick={loadEntries} disabled={loading}><RefreshCw size={14}/> Refresh</button></div>
       {!session?<div className="empty">Connect your wallet to view your records.</div>
         :error?<p className="error">{error}</p>
