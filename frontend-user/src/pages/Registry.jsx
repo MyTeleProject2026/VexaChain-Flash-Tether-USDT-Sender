@@ -36,6 +36,10 @@ export default function Registry({ account, session, walletProvider, tronAccount
   const [tronAmount, setTronAmount] = useState("");
   const [tronSettlements, setTronSettlements] = useState([]);
   const [tronSettlementBusy, setTronSettlementBusy] = useState(false);
+  const [sendRecipient, setSendRecipient] = useState("");
+  const [sendAmount, setSendAmount] = useState("");
+  const [sendBusy, setSendBusy] = useState(false);
+
 
   const activeSession = network === "tron" ? tronSession : session;
   const loadEntries = useCallback(async () => {
@@ -141,6 +145,62 @@ export default function Registry({ account, session, walletProvider, tronAccount
     finally { setTronSettlementBusy(false); }
   }
 
+  async function sendEthereumUsdt(event) {
+    event.preventDefault();
+    if (!walletProvider || !account || !session) {
+      toast("Connect and authenticate the Ethereum wallet that will send genuine USDt.", "error");
+      return;
+    }
+    if (!/^\\d+(?:\\.\\d{1,6})?$/.test(sendAmount) || !/[1-9]/.test(sendAmount)) {
+      toast("Enter a positive USDt amount with up to six decimal places.", "error");
+      return;
+    }
+    setSendBusy(true);
+    try {
+      const { BrowserProvider, Contract, getAddress, parseUnits, formatUnits } = await import("ethers");
+      const provider = new BrowserProvider(walletProvider);
+      const chain = await provider.getNetwork();
+      if (chain.chainId !== 1n) throw Error("Switch your wallet to Ethereum Mainnet before sending USDt.");
+      const signer = await provider.getSigner();
+      const sender = getAddress(await signer.getAddress());
+      if (sender !== getAddress(account)) throw Error("Connected wallet does not match the authenticated sender.");
+      const recipient = getAddress(sendRecipient.trim());
+      if (recipient === sender) throw Error("Recipient must be different from the sending wallet.");
+      const tokenAddress = "0xdAC17F958D2ee523a2206206994597C13D831ec7";
+      const token = new Contract(tokenAddress, [
+        "function balanceOf(address) view returns (uint256)",
+        "function decimals() view returns (uint8)",
+        "function transfer(address,uint256) returns (bool)"
+      ], signer);
+      const [decimals, balance] = await Promise.all([token.decimals(), token.balanceOf(sender)]);
+      if (Number(decimals) !== 6) throw Error("The on-chain token decimals do not match the issuer-published Ethereum USDt reference.");
+      const value = parseUnits(sendAmount, 6);
+      if (balance < value) throw Error("Insufficient genuine USDt in the connected wallet. VexaChain cannot generate or substitute the missing funds.");
+      const nativeBalance = await provider.getBalance(sender);
+      if (nativeBalance === 0n) throw Error("The wallet has no ETH for Ethereum network gas.");
+      toast("Review the genuine USDt transfer in your wallet and approve it only if the recipient and amount are correct.", "info");
+      const tx = await token.transfer(recipient, value);
+      toast("USDt transfer submitted. Waiting for 12 Ethereum confirmations…", "info");
+      const receipt = await tx.wait(12);
+      if (!receipt || receipt.status !== 1) throw Error("The USDt transfer did not successfully confirm.");
+      const verifyResponse = await fetch(API + "/api/settlements/verify-ethereum-usdt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + session },
+        body: JSON.stringify({ transactionHash: tx.hash, recipientAddress: recipient, amount: formatUnits(value, 6) })
+      });
+      const verified = await verifyResponse.json();
+      if (!verifyResponse.ok) throw Error(verified.error || "Transfer confirmed on-chain, but VexaChain could not complete its settlement record. Keep the transaction hash for reference.");
+      setSendRecipient("");
+      setSendAmount("");
+      toast("Genuine Ethereum USDt transfer confirmed and recorded. Transaction: " + tx.hash, "success");
+      await loadSettlements();
+    } catch (e) {
+      toast(e.shortMessage || e.message || "USDt transfer could not be completed.", "error");
+    } finally {
+      setSendBusy(false);
+    }
+  }
+
   async function anchorEntry(entry) {
     if (!walletProvider || !account || !session) { toast("Connect the record creator wallet first.", "error"); return; }
     if (!REGISTRY_ADDRESS) { toast("Registry contract address is not configured in the frontend environment.", "error"); return; }
@@ -216,6 +276,17 @@ export default function Registry({ account, session, walletProvider, tronAccount
     </form>
     <p className="fine"><Clock3 size={14}/> Expiry applies to the VexaChain record and registry anchor only. Blockchain history and external wallet balances are unaffected. Anchoring publishes only a salted commitment and requires Ethereum Mainnet gas.</p>
     <div className="registry-history">
+      <div className="between"><h3>Send genuine Ethereum USDt</h3></div>
+      <div className="registry-warning"><ShieldAlert size={18}/><span>This submits a real ERC-20 transfer from your connected wallet. You must hold sufficient genuine USDt and ETH for network gas. VexaChain cannot create missing funds or guarantee that an exchange will accept a deposit.</span></div>
+      <form onSubmit={sendEthereumUsdt}>
+        <label>Recipient Ethereum address</label>
+        <input value={sendRecipient} onChange={e=>setSendRecipient(e.target.value)} placeholder="0x…" autoComplete="off" spellCheck="false"/>
+        <label>Amount (genuine USDt)</label>
+        <input value={sendAmount} onChange={e=>setSendAmount(e.target.value)} placeholder="10.00" inputMode="decimal"/>
+        <button className="yellow full" type="submit" disabled={sendBusy||!session||!account||!sendRecipient.trim()||!sendAmount.trim()}>{sendBusy?"Sending and confirming…":"Review and send genuine USDt"}</button>
+      </form>
+      <p className="fine">Network: Ethereum Mainnet · Tether USDt contract: 0xdAC17F958D2ee523a2206206994597C13D831ec7 · Decimals verified on-chain. The wallet displays the transaction for your approval; VexaChain never receives your private key.</p>
+      <div className="registry-history">
       <div className="between"><h3>Verify an existing Ethereum USDt transfer</h3></div>
       <div className="registry-warning"><ShieldAlert size={18}/><span>This verifies a transfer that has already occurred on Ethereum Mainnet. Your connected wallet must be the transaction sender. VexaChain will not submit a transfer, create USDt, or change a wallet balance.</span></div>
       <form onSubmit={verifyExistingSettlement}>
