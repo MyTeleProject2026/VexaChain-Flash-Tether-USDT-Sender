@@ -1001,7 +1001,7 @@ app.post("/api/admin/internal-credits", requireAdmin, writeLimiter, async (req, 
   if (!wallet || !supportedNetworks.has(network) || !validRegistryRecipient(network, wallet)) {
     return res.status(400).json({ error: "Provide a valid EVM recipient wallet and supported network." });
   }
-  if (typeof amount !== "string" || !/^(?=.*[1-9])\\d{1,18}(?:\\.\\d{1,18})?$/.test(amount)) {
+  if (typeof amount !== "string" || !/^(?=.*[1-9])\d{1,18}(?:\\.\d{1,18})?$/.test(amount)) {
     return res.status(400).json({ error: "Amount must be a positive decimal with up to 18 fractional digits." });
   }
   const duration = Number(durationSeconds);
