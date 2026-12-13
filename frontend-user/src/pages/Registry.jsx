@@ -151,7 +151,7 @@ export default function Registry({ account, session, walletProvider, tronAccount
       toast("Connect and authenticate the Ethereum wallet that will send genuine USDt.", "error");
       return;
     }
-    if (!/^\\d+(?:\\.\\d{1,6})?$/.test(sendAmount) || !/[1-9]/.test(sendAmount)) {
+    if (!/^\d+(?:\.\d{1,6})?$/.test(sendAmount) || !/[1-9]/.test(sendAmount)) {
       toast("Enter a positive USDt amount with up to six decimal places.", "error");
       return;
     }
