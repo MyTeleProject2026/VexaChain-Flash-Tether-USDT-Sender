@@ -378,6 +378,5 @@ export default function Registry({ account, session, walletProvider, tronAccount
             {entry.anchor_tx_hash&&<span className="registry-verified"><CheckCircle2 size={14}/> Verified</span>}
           </div>
         </div>)}</div>}
-    </div>
   </section>;
 }
